@@ -73,9 +73,10 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const TANAH = [[-9.8, -7.5, 8.8, 7.9], [8, LANE.z1, VX1 + 1, LANE.z2], [VX1, OZ1, OFFICE_X2, OZ2]];
   TANAH.forEach(([a, b, c, d]) => { bulat(a - 4.2, b - 4.2, c + 4.2, d + 4.2, 4.6, -.58, dangkal); bulat(a - 1.7, b - 1.7, c + 1.7, d + 1.7, 2.2, -.54, buih); });
 
-  /* nama ruangan: tulisan HTML, selalu lurus mendatar seperti nama karakter (diatur di gambarLabel) */
-  const papan = [], tulis = (txt, x, z) => { const el = document.createElement('div'); el.className = 'tv-room'; el.textContent = txt; labs.append(el); papan.push({ el, x, z, oy: 0 }); };
-  tulis('TOKO', -5.6, -4.6); ROOMS.forEach(q => tulis(q.name, (q.x1 + q.x2) / 2, q.lab[1] > 0 ? q.z1 - 1.25 : q.z2 + 1.15)); ZONES.forEach(z => tulis(z.name, z.lab[0], z.lab[1]));
+  /* nama ruangan: dicat di lantai, selalu sejajar dinding depan ruangan (sumbu x). Ukurannya tetap, jadi mengecil sendiri saat di-zoom out. */
+  let balik = false; const papan = [], tulis = (txt, x, z) => { const c = document.createElement('canvas'), g = c.getContext('2d'), F = '800 44px Inter,system-ui,sans-serif'; g.font = F; const w = Math.ceil(g.measureText(txt).width) + 56; c.width = w; c.height = 72; g.font = F; g.fillStyle = '#111'; g.beginPath(); g.roundRect(0, 0, w, 72, 36); g.fill(); g.fillStyle = '#fffdf3'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, 38);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.Mesh(new THREE.PlaneGeometry(w / 72 * .95, .95), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false })); m.rotation.x = -PI / 2; const h = new THREE.Group(); h.position.set(x, .16, z); h.add(m); sc.add(h); papan.push(h); };
+  tulis('TOKO', -5.6, -4.6); ROOMS.forEach(q => tulis(q.name, (q.x1 + q.x2) / 2, q.lab[1] > 0 ? q.z1 - 1.95 : q.z2 + 1.6)); ZONES.forEach(z => tulis(z.name, z.lab[0], z.lab[1]));
 
   /* gantungan baju toko: mengikuti produk asli */
   let hgN = -1, hg = null; const PAL = [0x141414, 0xf2f2ee, 0xe8433a, 0x2c4a7a, 0xffca1f, 0x7d7d80];
@@ -218,10 +219,6 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     const L = claude ? [...(bos ? [bos] : []), ...CL.filter(c => c.s)] : [...AG, KS, SB], sempit = w < 620, maxOpen = sempit ? 3 : 7, atas = sempit ? 132 : 92, kotak = [];
     const bicara = L.filter(e => e.say && e.jenis !== 'bos'), putar = Math.floor(t / 4.5) * maxOpen % Math.max(1, bicara.length), buka = new Set(bicara.length <= maxOpen ? bicara : Array.from({ length: maxOpen }, (_, i) => bicara[(putar + i) % bicara.length])); if (sel) buka.add(sel);
     LB.forEach((l, e) => { if (!L.includes(e)) { l.el.style.display = l.dot.style.display = 'none'; l.tampil = false; } });
-    /* nama ruangan dipasang lebih dulu di tempatnya; nama karakter yang menyesuaikan */
-    papan.forEach(p => { if (!p.w) { p.w = p.el.offsetWidth; p.h = p.el.offsetHeight; } v3.set(p.x, .2, p.z).project(cam); const x = (v3.x * .5 + .5) * w - p.w / 2, y = (-v3.y * .5 + .5) * h - p.h / 2; let ok = false;
-      if (v3.z < 1 && x > 2 && x + p.w < w - 2) for (const oy of [p.oy, 0, 16, -16, 30, -30]) { const q = [x - 2, y + oy - 2, x + p.w + 2, y + oy + p.h + 2]; if (q[1] < atas || q[3] > h - 6 || kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) continue; kotak.push(q); p.oy = oy; ok = true; break; }
-      if (!ok) p.oy = 0; p.el.style.visibility = ok ? '' : 'hidden'; if (ok) p.el.style.transform = `translate(${x.toFixed(1)}px,${(y + p.oy).toFixed(1)}px)`; });
     const urut = L.map(e => { const l = ambilLabel(e), g = e.fig.g.position; v3.set(g.x, e.fig.b.tinggi * e.fig.g.scale.y, g.z).project(cam); const x = (v3.x * .5 + .5) * w, y = (-v3.y * .5 + .5) * h; return { e, l, x, y, ada: v3.z < 1 && x > -10 && x < w + 10 && y > atas - 20 && y < h + 10, p: (e === sel ? 100 : 0) + (e.role === 'MANAGER' || e.jenis === 'bos' ? 40 : 0) + (buka.has(e) ? 20 : 0) + (e.w || e.jenis === 'tunggu' ? 10 : 0) + (e.jenis === 'kerja' ? 30 : 0) + (l.tampil ? 5 : 0) }; }).sort((a, b) => b.p - a.p);
     urut.forEach(({ e, l, x, y, ada }) => {
       const on = claude ? 0 : (e.mode && e.mode !== 'desk' ? false : e.w), warna = claude ? e.warna : on ? '#22b866' : e.mode === 'break' ? '#ffb020' : '#a3a096', op = buka.has(e), nama = potong(e.name, sempit ? 17 : 30), sub = op ? potong(e.role === 'MANAGER' && S && S.mgrNote && e.mode === 'desk' ? S.mgrNote : e.say || '', 34) : '', key = nama + '|' + sub + '|' + warna + '|' + (e === sel);
@@ -296,7 +293,8 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       if (jalanin) hiasan(t);
       let gerak = 0; const kk = 1 - Math.exp(-dt * 9); for (const q in O) { const d = O[q] - C[q]; gerak += Math.abs(d); C[q] += d * kk; }
       if (!jalanin && !dirty && gerak < .004) return; if (dirty) dirty--;   // animasi mati: gambar ulang hanya kalau kamera / data berubah (hemat baterai)
-      letak(C); const sk = clamp(C.rad / 75, 1, 1.4);   // dari jauh karakter sedikit dibesarkan supaya kebaca di HP
+      letak(C); const cz = Math.cos(C.th); if (balik ? cz > .35 : cz < -.35) { balik = !balik; papan.forEach(p => { p.rotation.y = balik ? PI : 0; }); }   // dilihat dari belakang: dibalik 180 derajat supaya tidak terbaca terbalik, tetap sejajar dinding
+      const sk = clamp(C.rad / 75, 1, 1.4);   // dari jauh karakter sedikit dibesarkan supaya kebaca di HP
       [gBiasa, gClaude].forEach(g => g.children.forEach(f => f.scale.setScalar(sk)));
       gambarLabel(w, h, t); r.render(sc, cam);
     }
