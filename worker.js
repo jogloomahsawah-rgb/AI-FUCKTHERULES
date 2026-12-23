@@ -65,6 +65,13 @@ async function admin(e, tok) {
   return u && u.emailVerified && e.ADMIN_EMAILS.split(',').includes(u.email) ? u.email : null;
 }
 
+// Khusus GET /claude yang dibaca tiap beberapa detik: hasil cek admin diingat 5 menit supaya tidak bertanya ke Google terus.
+const INGAT = new Map();
+async function adminIngat(e, tok) {
+  const c = INGAT.get(tok); if (c && c.sampai > Date.now()) return c.em;
+  const em = await admin(e, tok); if (INGAT.size > 50) INGAT.clear(); if (em) INGAT.set(tok, { em, sampai: Date.now() + 3e5 }); return em;
+}
+
 // ===== Adapter model. Format internal = OpenAI: {role, content, tool_calls:[{id,name,args}], tool_call_id, name} =====
 const lower = o => Array.isArray(o) ? o.map(lower) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k === 'type' ? String(v).toLowerCase() : lower(v)])) : o;
 const oa = d => ({ type: 'function', function: { name: d.name, description: d.description, parameters: d.parameters ? lower(d.parameters) : { type: 'object', properties: {} } } });
@@ -678,18 +685,22 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (path === '/status' && req.method === 'GET') return out(await statusBody(e));                         // publik, aman
-      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await admin(e, tok);
+      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' ? adminIngat : admin)(e, tok);
       if (!em) return out({ error: 'Bukan admin' }, 403);
       if (path === '/me' && req.method === 'GET') return out({ ok: true, email: em, penyedia: { gemini: has(e, 'gemini'), groq: has(e, 'groq'), bansos: has(e, 'bansos'), cfai: has(e, 'cfai') }, sa: !!e.FIREBASE_SA, keuangan: !!e.FIREBASE_SA_KEUANGAN, aksi_otomatis: Object.keys(EXEC) });   // gerbang kantor (aichat.js) + cek koneksi
-      /* Kantor Claude. KV: 't:<id thread>' (metadata {j judul, s state, a waktu, r peran opsional}) ditulis oleh tiap thread Claude; 'mode' = langsung | hemat (tombol di situs);
-         'catatan' = mode yang sudah dicatat di memori proyek Claude; 'status' = data awal { proyek, threads }. Situs hanya membaca + mengganti mode, khusus admin. */
+      /* Kantor Claude. D1: tabel thread (id, judul, state, aktif, peran, langkah) ditulis langsung oleh tiap thread Claude; tabel meta: proyek, mode, catatan.
+         mode = seberapa sering thread melapor: mati | mulai (saat mulai + berhenti) | 10 | 5 (ditambah tiap sekian menit). catatan = nyala | mati, yang sudah dicatat di memori proyek Claude.
+         Situs hanya membaca + mengganti mode, khusus admin. Membaca tidak memakai token Claude. */
       if (path === '/claude' || path === '/claude/mode') {
-        const K = e.CLAUDE_KV; if (!K) return out({ error: 'KV belum dipasang' }, 503);
-        if (path === '/claude/mode') { if (req.method !== 'POST') return out({ error: 'POST saja' }, 405); const m = (await req.json().catch(() => ({}))).mode; if (m !== 'langsung' && m !== 'hemat') return out({ error: 'Mode tidak dikenal' }, 400); await K.put('mode', m); return out({ mode: m, catatan: (await K.get('catatan')) || 'langsung' }); }
-        const [d, mode, catatan, l] = await Promise.all([K.get('status', 'json'), K.get('mode'), K.get('catatan'), K.list({ prefix: 't:' })]), T = new Map(((d && d.threads) || []).map(t => [t.id, t]));
-        for (const k of l.keys) { const m = k.metadata || {}, id = k.name.slice(2), t = T.get(id); if (m.a && (!t || String(m.a) >= String(t.aktif || ''))) T.set(id, { id, judul: String(m.j || (t && t.judul) || 'Thread'), state: String(m.s || 'stopped'), aktif: m.a, ...(m.r ? { peran: String(m.r) } : {}) }); }
-        const threads = [...T.values()].sort((a, b) => String(b.aktif || '').localeCompare(String(a.aktif || '')));
-        return out({ proyek: (d && d.proyek) || '', mode: mode === 'hemat' ? 'hemat' : 'langsung', catatan: catatan || 'langsung', threads, diperbarui: threads.reduce((x, t) => (t.aktif > x ? t.aktif : x), (d && d.diperbarui) || '') });
+        const D = e.CLAUDE_DB; if (!D) return out({ error: 'Database belum dipasang' }, 503);
+        const meta = async () => Object.fromEntries((await D.prepare('SELECT k, v FROM meta').all()).results.map(r => [r.k, r.v]));
+        if (path === '/claude/mode') {
+          if (req.method !== 'POST') return out({ error: 'POST saja' }, 405); const m = String((await req.json().catch(() => ({}))).mode || '');
+          if (!['mati', 'mulai', '10', '5'].includes(m)) return out({ error: 'Mode tidak dikenal' }, 400);
+          await D.prepare("INSERT INTO meta (k, v) VALUES ('mode', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(m).run(); return out({ mode: m, catatan: (await meta()).catatan || 'nyala' });
+        }
+        const [M, T] = await Promise.all([meta(), D.prepare('SELECT id, judul, state, aktif, peran, langkah FROM thread ORDER BY aktif DESC LIMIT 60').all()]);
+        return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', catatan: M.catatan || 'nyala', threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
       }
       // ---- v3: aplikasi HP admin. Semua lewat Worker + service account, jadi tidak bergantung pada rules Firestore. ----
       if (['/ringkasan', '/agen', '/agen/jalankan', '/persetujuan', '/persetujuan/putuskan', '/draf', '/draf/status', '/laporan', '/laporan/buat', '/rutin', '/memori'].includes(path)) {
