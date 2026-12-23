@@ -14,7 +14,7 @@ const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minu
 export function initTopView({ THREE, getState, getHangers, report, getClaude, setMode }) {
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
   wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
-  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-lap" data-lap aria-haspopup="dialog"><span>Laporan</span><b>…</b></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
+  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-cek" data-cek aria-label="Cek info terbaru sekarang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></svg></button><button class="tv-lap" data-lap aria-haspopup="dialog"><span>Laporan</span><b>…</b></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
   <div class="tv-zoom"><button data-z="-1" aria-label="Perbesar">+</button><button data-z="1" aria-label="Perkecil">−</button></div>
   <button class="tv-fit" aria-label="Lihat seluruh kantor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <div class="tv-hint">${KOMP ? 'Geser untuk putar, klik kanan + geser untuk pindah, roda mouse untuk zoom, klik karakter untuk info' : 'Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info'}</div>
@@ -244,6 +244,15 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       else bukaLaporan(m === 'mati' ? 'Sudah mati. Tidak ada token Claude yang dipakai untuk kantor ini.' : 'Tersimpan. Tugas mengikuti pilihan ini mulai laporan berikutnya.'); }
     catch (e) { bukaLaporan('Belum bisa diganti: ' + (e.message || 'coba lagi sebentar') + '.'); }
   }
+  /* cek sekarang: ambil data saat itu juga (tanpa token) dan tunjukkan kapan dicek */
+  const cekB = $('[data-cek]'); cekB.onclick = async () => {
+    if (cekB.disabled) return; cekB.disabled = true; cekB.classList.add('putar'); for (let i = 0; sibuk && i < 80; i++) await new Promise(ok => setTimeout(ok, 100)); sidik = ''; await Promise.all([tarik(), new Promise(ok => setTimeout(ok, 500))]); cekB.disabled = false; cekB.classList.remove('putar'); if (!claude) return;
+    tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'), baru = [...CL].sort((a, b) => String(b.tugas[0].aktif).localeCompare(String(a.tugas[0].aktif)))[0], n = k => CL.filter(c => c.jenis === k).length; ib.textContent = '';
+    info.querySelector('b').textContent = cErr ? 'Belum bisa dicek' : 'Info terbaru'; em.textContent = 'Dicek ' + new Date().toLocaleTimeString('id-ID').replace(/\./g, ':'); em.style.background = cErr ? '#ffca1f' : '#22b866';
+    info.querySelector('p').textContent = cErr ? 'Koneksi bermasalah: ' + cErr + '. Coba lagi sebentar.' : !baru ? 'Tidak ada tugas yang sedang berjalan.' : n('kerja') + ' karyawan sedang kerja, ' + n('tunggu') + ' menunggu kamu, ' + n('santai') + ' santai. Kabar terakhir ' + kapan(Date.parse(cData.diperbarui)) + '. Ada yang tidak cocok? Tulis "cek status kantor" di chat proyek (memakai sedikit token).';
+    if (!cErr && /^https:\/\/claude\.ai\//.test(cData.proyek || '')) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = 'Buka chat proyek'; ib.append(a); }
+    info.hidden = false; info.scrollTop = 0;
+  };
   lapB.onclick = () => { if (!lapB.disabled) bukaLaporan(); };
   function stepClaude(dt, t) {
     const jln = CL.filter(c => c.path).length; [bos, ...CL].forEach(c => { if (c && c.say && (c.sayT -= dt) <= 0) c.say = ''; });
