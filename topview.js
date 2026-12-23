@@ -7,6 +7,7 @@ import { ROOMS, DOORS, AGENTS, CADANGAN, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE,
 import { makeKit, buildVilla, waterTexture, LAUT } from './villa.js?v=1';
 
 const HALUS = matchMedia('(pointer:coarse)').matches ? 2048 : 4096;   // ketajaman bayangan
+const KOMP = matchMedia('(hover:hover) and (pointer:fine)').matches;   // komputer (mouse / trackpad)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), PI = Math.PI;
 const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
 
@@ -14,8 +15,9 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
   wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
   <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-sw" data-live role="switch" aria-checked="true"><span>Langsung</span><i></i></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
+  <div class="tv-zoom"><button data-z="-1" aria-label="Perbesar">+</button><button data-z="1" aria-label="Perkecil">−</button></div>
   <button class="tv-fit" aria-label="Lihat seluruh kantor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
-  <div class="tv-hint">Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info</div>
+  <div class="tv-hint">${KOMP ? 'Geser untuk putar, klik kanan + geser untuk pindah, roda mouse untuk zoom, klik karakter untuk info' : 'Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info'}</div>
   <div class="tv-info" hidden><button class="tv-ix" aria-label="Tutup">✕</button><b></b><em></em><p></p><div class="tv-ib"></div></div>
   <div class="tv-rep" hidden><div class="tv-rep-in"><pre></pre><div class="tv-rep-b"><button data-ai>Ringkas dengan AI</button><button data-x>Tutup</button></div></div></div>`;
   document.body.appendChild(wrap);
@@ -270,17 +272,24 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       const sk = Math.max((x2 - x1) / 1.93, (y2 - y1) / (2 - up - dn)); o.rad = clamp(o.rad * (1 + (sk - 1) * .8), 20, 330); const f = o.rad * Math.tan(cam.fov * PI / 360), gx = (x1 + x2) / 2 * f * cam.aspect, gy = ((y1 + y2) / 2 - (dn - up) / 2) * f / Math.cos(o.ph); o.tx += (Math.cos(o.th) * gx - Math.sin(o.th) * gy) * .7; o.tz += (-Math.sin(o.th) * gx - Math.cos(o.th) * gy) * .7; }
     Object.assign(O, o); if (lompat) Object.assign(C, o); dirty = 3;
   }
+  const geserPeta = (dx, py) => { const s = O.rad * Math.tan(cam.fov * PI / 360) * 2 / H, dy = py / Math.max(.35, Math.cos(O.ph)), c = Math.cos(O.th), q = Math.sin(O.th); O.tx = clamp(O.tx + (-c * dx - q * dy) * s, -10, OFFICE_X2 + 4); O.tz = clamp(O.tz + (q * dx - c * dy) * s, OZ1 - 2, OZ2 + 2); };
   $('.tv-fit').onclick = () => { tutupInfo(); pas(false); };
   cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pd = 0; pm = null; tap = ptr.size === 1 ? [e.clientX, e.clientY, performance.now()] : null; });
   const up = e => { ptr.delete(e.pointerId); pd = 0; pm = null; }; cv.addEventListener('pointercancel', up);
   cv.addEventListener('pointerup', e => { up(e); if (!tap || performance.now() - tap[2] > 350) return; const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, bd = 34; LB.forEach((l, q) => { if (l.el.style.display === 'none' && l.dot.style.display === 'none') return; const di = l.rect && x > l.rect[0] - 4 && x < l.rect[2] + 4 && y > l.rect[1] - 4 && y < l.rect[3] + 4 ? 0 : Math.hypot(x - l.px, y - l.py - 12); if (di < bd) { bd = di; best = q; } }); best ? bukaInfo(best) : tutupInfo(); });
   cv.addEventListener('pointermove', e => {
     const o = ptr.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY]; if (tap && Math.hypot(n[0] - tap[0], n[1] - tap[1]) > 9) tap = null; if (!tap && !disentuh) { disentuh = true; $('.tv-hint').classList.add('off'); } dirty = 2;
-    if (ptr.size === 1) { if (tap) return; O.th -= (n[0] - o[0]) * .007; O.ph = clamp(O.ph - (n[1] - o[1]) * .005, .2, 1.3); ptr.set(e.pointerId, n); return; }
+    if (ptr.size === 1) { if (tap) return; if (e.pointerType === 'mouse' && (e.buttons & 6 || e.shiftKey)) { geserPeta(n[0] - o[0], n[1] - o[1]); ptr.set(e.pointerId, n); return; } O.th -= (n[0] - o[0]) * .007; O.ph = clamp(O.ph - (n[1] - o[1]) * .005, .2, 1.3); ptr.set(e.pointerId, n); return; }
     ptr.set(e.pointerId, n); const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (pd) { O.rad = clamp(O.rad * pd / d, 12, 330); const s = O.rad * Math.tan(cam.fov * PI / 360) * 2 / H, dx = mid[0] - pm[0], dy = (mid[1] - pm[1]) / Math.max(.35, Math.cos(O.ph)), c = Math.cos(O.th), q = Math.sin(O.th); O.tx = clamp(O.tx + (-c * dx - q * dy) * s, -10, OFFICE_X2 + 4); O.tz = clamp(O.tz + (q * dx - c * dy) * s, OZ1 - 2, OZ2 + 2); } pd = d; pm = mid;
+    if (pd) { O.rad = clamp(O.rad * pd / d, 12, 330); geserPeta(mid[0] - pm[0], mid[1] - pm[1]); } pd = d; pm = mid;
   });
-  cv.addEventListener('wheel', e => { e.preventDefault(); O.rad = clamp(O.rad * (1 + e.deltaY * .001), 12, 330); dirty = 2; }, { passive: false });
+  /* komputer: roda mouse / trackpad (zoom ke arah kursor), tombol + dan −, tombol + / - di keyboard */
+  const lantai = (x, y) => { letak(O); v3.set(x / W * 2 - 1, 1 - y / H * 2, .5).unproject(cam).sub(cam.position); if (v3.y > -.02) return null; const k = -cam.position.y / v3.y; return [cam.position.x + v3.x * k, cam.position.z + v3.z * k]; };
+  const zoom = (f, x, y) => { const a = x === undefined ? null : lantai(x, y); O.rad = clamp(O.rad * f, 12, 330); const b = a && lantai(x, y); if (b && Math.hypot(a[0] - b[0], a[1] - b[1]) < 60) { O.tx = clamp(O.tx + a[0] - b[0], -10, OFFICE_X2 + 4); O.tz = clamp(O.tz + a[1] - b[1], OZ1 - 2, OZ2 + 2); } dirty = 2; };
+  cv.addEventListener('wheel', e => { e.preventDefault(); const d = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1), q = cv.getBoundingClientRect(); zoom(Math.exp(clamp(d * (e.ctrlKey ? .01 : .0018), -.35, .35)), e.clientX - q.left, e.clientY - q.top); }, { passive: false });
+  wrap.querySelectorAll('[data-z]').forEach(b => { b.onclick = () => zoom(+b.dataset.z < 0 ? .75 : 1 / .75); });
+  addEventListener('keydown', e => { if (wrap.hidden || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return; if (e.key === '+' || e.key === '=') zoom(.75); else if (e.key === '-') zoom(1 / .75); });
+  cv.addEventListener('contextmenu', e => e.preventDefault());
 
   /* ---------- tombol animasi + ganti mode ---------- */
   let claude = false, anim = localStorage.getItem('fvckgame.claudeAnim') !== '0';
