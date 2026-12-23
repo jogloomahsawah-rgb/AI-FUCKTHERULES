@@ -31,3 +31,8 @@ binding = "AI"   # Workers AI (gratis dalam kuota akun Cloudflare)
 [triggers]
 crons = ["*/15 * * * *"]   # pemicu jadwal agen (satu saja, gratis)
 # Rahasia tambahan: npx wrangler secret put FIREBASE_SA   (isi: seluruh teks file JSON service account)
+
+# Status thread proyek Claude untuk kantor Claude (rute /claude, khusus admin). Isinya ditulis Claude, bukan oleh Worker.
+[[kv_namespaces]]
+binding = "CLAUDE_KV"
+id = "3729131a629d4c5d914be4bcc70748d6"
