@@ -1,4 +1,4 @@
-import { initTopView } from './topview.js?v=8';
+import { initTopView } from './topview.js?v=9';
 import { api as apiAI } from './aichat.js?v=2';
 import { S, initShop, bindUI, openCatalog, openProduct, openCart, openCheckout, openReceipt, hasReceipt, closePanel, panelOpen, cartCount, showRaw, getBannerText, rp, MAIN_ORIGIN, logout, esc } from './shop.js?v=20261032';
 import { initPhone } from './phone.js?v=20261110';
@@ -413,7 +413,7 @@ function buildWorld() {
   FPH.visible = false;
   try { OFF = buildOffice({ THREE, scene, M, ctex, tm, T, bx, pln, makeHuman, animHuman, say, S, toast, getHangers: () => hangers, getSolids: () => solids, lightsQ, SPOTS, STATIC: STATIC_SOLIDS, openProduct, closePanel, CM }); } catch (e) { console.error('office gagal', e); OFF = null; }
   lightsQ.forEach(([l, mq]) => { l.visible = Q >= mq; if (l.userData.hi) l.intensity = Q >= 2 ? l.userData.hi : l.userData.lo; });
-  try { TV = initTopView({ THREE, getClaude: () => apiAI('/claude'), getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
+  try { TV = initTopView({ THREE, getClaude: () => apiAI('/claude'), setMode: mode => apiAI('/claude/mode', { mode }), getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
   placeMirror(MIRI); bakeStatic();
 }
 function drawScreen() {

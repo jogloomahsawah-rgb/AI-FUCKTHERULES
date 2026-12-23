@@ -10,10 +10,10 @@ const HALUS = matchMedia('(pointer:coarse)').matches ? 2048 : 4096;   // ketajam
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), PI = Math.PI;
 const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
 
-export function initTopView({ THREE, getState, getHangers, report, getClaude }) {
+export function initTopView({ THREE, getState, getHangers, report, getClaude, setMode }) {
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
   wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
-  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-sw" role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
+  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-sw" data-live role="switch" aria-checked="true"><span>Langsung</span><i></i></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
   <button class="tv-fit" aria-label="Lihat seluruh kantor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <div class="tv-hint">Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info</div>
   <div class="tv-info" hidden><button class="tv-ix" aria-label="Tutup">✕</button><b></b><em></em><p></p><div class="tv-ib"></div></div>
@@ -73,9 +73,8 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude }) 
   const TANAH = [[-9.8, -7.5, 8.8, 7.9], [8, LANE.z1, VX1 + 1, LANE.z2], [VX1, OZ1, OFFICE_X2, OZ2]];
   TANAH.forEach(([a, b, c, d]) => { bulat(a - 4.2, b - 4.2, c + 4.2, d + 4.2, 4.6, -.58, dangkal); bulat(a - 1.7, b - 1.7, c + 1.7, d + 1.7, 2.2, -.54, buih); });
 
-  /* nama ruangan di lantai: selalu diputar menghadap kamera (kelipatan 90 derajat) */
-  const papan = [], tulis = (txt, x, z) => { const c = document.createElement('canvas'), g = c.getContext('2d'), F = '800 44px Inter,system-ui,sans-serif'; g.font = F; const w = Math.ceil(g.measureText(txt).width) + 56; c.width = w; c.height = 72; g.font = F; g.fillStyle = '#111'; g.beginPath(); g.roundRect(0, 0, w, 72, 36); g.fill(); g.fillStyle = '#fffdf3'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, 38);
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.Mesh(new THREE.PlaneGeometry(w / 72 * .95, .95), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false })); m.rotation.x = -PI / 2; const h = new THREE.Group(); h.position.set(x, .16, z); h.add(m); sc.add(h); papan.push(h); };
+  /* nama ruangan: tulisan HTML, selalu lurus mendatar seperti nama karakter (diatur di gambarLabel) */
+  const papan = [], tulis = (txt, x, z) => { const el = document.createElement('div'); el.className = 'tv-room'; el.textContent = txt; labs.append(el); papan.push({ el, x, z, oy: 0 }); };
   tulis('TOKO', -5.6, -4.6); ROOMS.forEach(q => tulis(q.name, (q.x1 + q.x2) / 2, q.lab[1] > 0 ? q.z1 - 1.25 : q.z2 + 1.15)); ZONES.forEach(z => tulis(z.name, z.lab[0], z.lab[1]));
 
   /* gantungan baju toko: mengikuti produk asli */
@@ -170,15 +169,25 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude }) 
   let CL = [], cData = null, cErr = '', cT = 0, bos = null;
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
+  const ucap = (teks, a) => cData && cData.mode === 'hemat' && a ? teks + ', data ' + jam(a) : teks;   // mode hemat: jamnya ditulis supaya tidak dikira data baru
   function terima(d) {   // data dari Worker: { diperbarui, proyek, threads: [{ id, judul, state, aktif }] }
     cData = d; const l = (d.threads || []).slice(0, 24); CL.filter(c => !l.some(q => q.id === c.id)).forEach(c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); }); CL = CL.filter(c => l.some(q => q.id === c.id));
     for (const q of l) { let c = CL.find(z => z.id === q.id), baru = !c; if (!c) { const n = [...q.id].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: q.id, fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
-      const [jenis, teks, warna] = ST[q.state] || ST.stopped, ganti = c.jenis !== jenis; Object.assign(c, { name: q.judul, jenis, status: teks, warna, aktif: q.aktif, say: teks }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
+      const [jenis, teks, warna] = ST[q.state] || ST.stopped, ganti = c.jenis !== jenis; Object.assign(c, { name: q.judul, jenis, status: teks, warna, aktif: q.aktif, say: ucap(teks, q.aktif) }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
     if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan ke thread' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
     segarkan(); dirty = 3;
   }
   async function tarik() { if (!getClaude) return; try { terima(await getClaude()); cErr = ''; } catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); } }
-  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0, h = (Date.now() - u) / 36e5; el.textContent = !u ? (cErr ? 'Status belum tersambung: ' + cErr : 'Status belum tersambung') : h > 20 ? 'Status per ' + new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' + jam(u) : 'Status per ' + jam(u) + (cErr ? ' (gagal memuat yang baru)' : ''); }
+  /* mode status: 'langsung' = tiap thread melapor saat mulai / berhenti (pakai sedikit token Claude), 'hemat' = tidak ada laporan sama sekali, status diam di data terakhir */
+  const swL = $('[data-live]'), hemat = () => !!cData && cData.mode === 'hemat', kapan = u => ((Date.now() - u) / 36e5 > 20 ? new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' : '') + jam(u);
+  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; swL.setAttribute('aria-checked', String(!!u && !hemat())); swL.disabled = !u; el.textContent = !u ? 'Status belum tersambung' + (cErr ? ': ' + cErr : '') : (hemat() ? 'Hemat token, berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (gagal memuat)' : ''); }
+  const pesan = (judul, teks, link) => { tutupInfo(); const url = cData && cData.proyek, ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = judul; em.textContent = hemat() ? 'Hemat token' : 'Langsung'; em.style.background = hemat() ? '#ffca1f' : '#22b866'; info.querySelector('p').textContent = teks; ib.textContent = '';
+    if (link && url && /^https:\/\/claude\.ai\//.test(url)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = url; a.textContent = 'Buka chat proyek'; ib.append(a); } info.hidden = false; };
+  swL.onclick = async () => { if (swL.disabled || !setMode) return; const m = hemat() ? 'langsung' : 'hemat'; swL.disabled = true;
+    try { const d = await setMode(m); cData.mode = d.mode; cData.catatan = d.catatan; cErr = ''; segarkan(); CL.forEach(c => { c.say = ucap(c.status, c.aktif); }); dirty = 3;
+      if (m === 'hemat') pesan('Mode hemat menyala', d.catatan === 'hemat' ? 'Tidak ada token Claude yang dipakai untuk kantor ini. Status berhenti di data terakhir.' : 'Situs berhenti menerima kabar. Thread yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua thread berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan status langsung" di chat proyek.', d.catatan !== 'hemat');
+      else if (d.catatan === 'hemat') pesan('Tinggal satu langkah', 'Claude masih mencatat mode hemat. Tulis "nyalakan status langsung" di chat proyek supaya thread mulai melapor lagi.', true); else pesan('Mode langsung menyala', 'Tiap thread melapor saat mulai dan berhenti bekerja. Ini memakai sedikit token Claude.'); }
+    catch (e) { segarkan(); pesan('Belum bisa diganti', e.message || 'Coba lagi sebentar.'); } swL.disabled = false; };
   function stepClaude(dt, t) {
     const jln = CL.filter(c => c.path).length;
     CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.4, dt, t)) { c.path = null; bawa(f, s); } return; }
@@ -204,17 +213,21 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude }) 
   const LB = new Map(), hapusLabel = e => { const l = LB.get(e); if (l) { l.el.remove(); l.dot.remove(); LB.delete(e); } if (sel === e) tutupInfo(); };
   const ambilLabel = e => { let l = LB.get(e); if (!l) { const el = document.createElement('div'), dot = document.createElement('i'); el.className = 'tv-pill'; dot.className = 'tv-dot'; el.innerHTML = '<b><i></i><span></span></b><small></small>'; labs.append(dot, el); l = { el, dot, nm: el.querySelector('span'), sb: el.querySelector('small'), dt: el.querySelector('i'), key: '', oy: 0, tampil: false }; LB.set(e, l); } return l; };
   const potong = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
-  let sel = null; const v3 = new THREE.Vector3(), OY = [0, -24, -48, 26, -72, -96];
+  let sel = null; const v3 = new THREE.Vector3(), GESER = [[0, 0], [0, -22], [0, 24], [-.46, -6], [.46, -6], [-.4, -28], [.4, -28], [0, -44], [-.46, 18], [.46, 18], [0, 46], [0, -66]];   // [geser x (kali lebar kapsul), geser y (px)]
   function gambarLabel(w, h, t) {
     const L = claude ? [...(bos ? [bos] : []), ...CL.filter(c => c.s)] : [...AG, KS, SB], sempit = w < 620, maxOpen = sempit ? 3 : 7, atas = sempit ? 132 : 92, kotak = [];
     const bicara = L.filter(e => e.say && e.jenis !== 'bos'), putar = Math.floor(t / 4.5) * maxOpen % Math.max(1, bicara.length), buka = new Set(bicara.length <= maxOpen ? bicara : Array.from({ length: maxOpen }, (_, i) => bicara[(putar + i) % bicara.length])); if (sel) buka.add(sel);
     LB.forEach((l, e) => { if (!L.includes(e)) { l.el.style.display = l.dot.style.display = 'none'; l.tampil = false; } });
+    /* nama ruangan dipasang lebih dulu di tempatnya; nama karakter yang menyesuaikan */
+    papan.forEach(p => { if (!p.w) { p.w = p.el.offsetWidth; p.h = p.el.offsetHeight; } v3.set(p.x, .2, p.z).project(cam); const x = (v3.x * .5 + .5) * w - p.w / 2, y = (-v3.y * .5 + .5) * h - p.h / 2; let ok = false;
+      if (v3.z < 1 && x > 2 && x + p.w < w - 2) for (const oy of [p.oy, 0, 16, -16, 30, -30]) { const q = [x - 2, y + oy - 2, x + p.w + 2, y + oy + p.h + 2]; if (q[1] < atas || q[3] > h - 6 || kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) continue; kotak.push(q); p.oy = oy; ok = true; break; }
+      if (!ok) p.oy = 0; p.el.style.visibility = ok ? '' : 'hidden'; if (ok) p.el.style.transform = `translate(${x.toFixed(1)}px,${(y + p.oy).toFixed(1)}px)`; });
     const urut = L.map(e => { const l = ambilLabel(e), g = e.fig.g.position; v3.set(g.x, e.fig.b.tinggi * e.fig.g.scale.y, g.z).project(cam); const x = (v3.x * .5 + .5) * w, y = (-v3.y * .5 + .5) * h; return { e, l, x, y, ada: v3.z < 1 && x > -10 && x < w + 10 && y > atas - 20 && y < h + 10, p: (e === sel ? 100 : 0) + (e.role === 'MANAGER' || e.jenis === 'bos' ? 40 : 0) + (buka.has(e) ? 20 : 0) + (e.w || e.jenis === 'tunggu' ? 10 : 0) + (e.jenis === 'kerja' ? 30 : 0) + (l.tampil ? 5 : 0) }; }).sort((a, b) => b.p - a.p);
     urut.forEach(({ e, l, x, y, ada }) => {
       const on = claude ? 0 : (e.mode && e.mode !== 'desk' ? false : e.w), warna = claude ? e.warna : on ? '#22b866' : e.mode === 'break' ? '#ffb020' : '#a3a096', op = buka.has(e), nama = potong(e.name, sempit ? 17 : 30), sub = op ? potong(e.role === 'MANAGER' && S && S.mgrNote && e.mode === 'desk' ? S.mgrNote : e.say || '', 34) : '', key = nama + '|' + sub + '|' + warna + '|' + (e === sel);
       if (l.key !== key) { l.key = key; l.nm.textContent = nama; l.sb.textContent = sub; l.sb.style.display = sub ? '' : 'none'; l.dt.style.background = l.dot.style.background = warna; l.el.className = 'tv-pill' + (e.role === 'MANAGER' || e.jenis === 'bos' ? ' mgr' : '') + (e === sel ? ' sel' : ''); l.el.style.display = ''; l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
-      let ok = null; if (ada) for (const oy of [l.toy ?? 0, ...OY]) { const x1 = clamp(x - l.w / 2, 6, Math.max(6, w - l.w - 6)), y2 = y + oy, q = [x1 - 3, y2 - l.h - 2, x1 + l.w + 3, y2 + 2]; if (q[1] < atas || y2 > h - 40) continue; if (!kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) { ok = [x1, oy]; kotak.push(q); l.toy = oy; break; } }
-      if (!ok) l.toy = 0; l.tampil = !!ok; l.el.style.display = ok ? '' : 'none'; l.dot.style.display = ada && !ok ? '' : 'none'; l.px = x; l.py = y;
+      let ok = null; if (ada) for (const g of l.g ? [l.g, ...GESER] : GESER) { const x1 = clamp(x - l.w / 2 + g[0] * l.w, 6, Math.max(6, w - l.w - 6)), oy = g[1], y2 = y + oy, q = [x1 - 3, y2 - l.h - 2, x1 + l.w + 3, y2 + 2]; if (q[1] < atas || y2 > h - 40) continue; if (!kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) { ok = [x1, oy]; kotak.push(q); l.g = g; break; } }
+      if (!ok) l.g = null; l.tampil = !!ok; l.el.style.display = ok ? '' : 'none'; l.dot.style.display = ada && !ok ? '' : 'none'; l.px = x; l.py = y; if (!ok) for (const k of kotak) if (x > k[0] - 6 && x < k[2] + 6 && y > k[1] - 6 && y < k[3] + 6) y = k[1] - 7;   // titik tidak menutupi tulisan
       if (ok) { l.oy += (ok[1] - l.oy) * (anim || !claude ? .2 : 1); l.el.style.transform = `translate(${ok[0].toFixed(1)}px,${(y + l.oy - l.h).toFixed(1)}px)`; l.rect = [ok[0], y + l.oy - l.h, ok[0] + l.w, y + l.oy]; } else { l.rect = null; l.dot.style.transform = `translate(${(x - 5).toFixed(1)}px,${(y - 5).toFixed(1)}px)`; }
     });
   }
@@ -262,7 +275,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude }) 
 
   /* ---------- tombol animasi + ganti mode ---------- */
   let claude = false, anim = localStorage.getItem('fvckgame.claudeAnim') !== '0';
-  const sw = $('.tv-sw'); const setAnim = v => { anim = v; localStorage.setItem('fvckgame.claudeAnim', v ? '1' : '0'); sw.setAttribute('aria-checked', String(v)); dirty = 3;
+  const sw = $('[data-anim]'); const setAnim = v => { anim = v; localStorage.setItem('fvckgame.claudeAnim', v ? '1' : '0'); sw.setAttribute('aria-checked', String(v)); dirty = 3;
     if (!v) CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); };
   sw.onclick = () => setAnim(!anim); setAnim(anim);
   function suasana() { const T = TEMA[claude ? 'claude' : 'biasa']; sc.background.set(T.sky); sc.fog.color.set(T.sky); laut.color.set(T.laut); dangkal.color.set(T.dangkal); buih.color.set(T.buih); hemi.color.set(T.hs); hemi.groundColor.set(T.hg); hemi.intensity = T.hi; sun.color.set(T.sc); sun.intensity = T.si; sun.position.set(38 + T.sp[0], T.sp[1], 1 + T.sp[2]); r.shadowMap.needsUpdate = true; dirty = 3; }
@@ -283,7 +296,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude }) 
       if (jalanin) hiasan(t);
       let gerak = 0; const kk = 1 - Math.exp(-dt * 9); for (const q in O) { const d = O[q] - C[q]; gerak += Math.abs(d); C[q] += d * kk; }
       if (!jalanin && !dirty && gerak < .004) return; if (dirty) dirty--;   // animasi mati: gambar ulang hanya kalau kamera / data berubah (hemat baterai)
-      letak(C); const pu = Math.round(C.th / (PI / 2)) * PI / 2; const sp = clamp(C.rad / 100, .4, 1.15), sk = clamp(C.rad / 75, 1, 1.4); papan.forEach(p => { p.rotation.y = pu; p.scale.setScalar(sp); });   // dari jauh tulisan + karakter sedikit dibesarkan supaya kebaca di HP
+      letak(C); const sk = clamp(C.rad / 75, 1, 1.4);   // dari jauh karakter sedikit dibesarkan supaya kebaca di HP
       [gBiasa, gClaude].forEach(g => g.children.forEach(f => f.scale.setScalar(sk)));
       gambarLabel(w, h, t); r.render(sc, cam);
     }
