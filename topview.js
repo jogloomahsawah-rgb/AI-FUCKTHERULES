@@ -2,7 +2,7 @@
 // Tanpa karakter pemain dan tanpa joystick. Geser = putar, dua jari = zoom + geser peta, scroll = zoom, ketuk karakter = info.
 // Dua isi, satu tempat:
 //   mode BIASA  = karyawan AI toko (status dari office.js). Saat tidak ada kerjaan mereka jalan ke kolam / bar / pantai / dll.
-//   mode CLAUDE = thread di proyek Claude (status dari Worker /claude): kerja = di meja, menunggu pemilik = di plaza, selesai = santai.
+//   mode CLAUDE = karyawan per peran, memegang thread di proyek Claude (status dari Worker /claude): kerja = di meja, menunggu pemilik = di plaza, selesai = santai.
 import { ROOMS, DOORS, AGENTS, CADANGAN, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE, ZONES, NODES, LANE, VX1, joinPath, OFFICE_X2, OZ1, OZ2 } from './layout.js?v=5';
 import { makeKit, buildVilla, waterTexture, LAUT } from './villa.js?v=1';
 
@@ -159,7 +159,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   }
   function stepWalker(q, S, dt, t) { const f = q.fig, dx = S.x - q.px, dz = S.z - q.pz; q.w = !!S.w; q.say = S.note || ''; if (Math.hypot(dx, dz) > .003) q.ry = Math.atan2(-dx, -dz); else if (q.role === 'KASIR') q.ry = S.st === 'talk' ? PI / 2 : PI; q.px = S.x; q.pz = S.z; f.g.position.set(S.x, 0, S.z); turn(f, q.ry, dt); pose(f, S.mv ? 'walk' : 'stand', dt, t); }
 
-  /* ---------- MODE CLAUDE: satu karakter per thread ---------- */
+  /* ---------- MODE CLAUDE: satu karakter per PERAN, tiap peran memegang satu atau beberapa thread ---------- */
   const ST = { working: ['kerja', 'Sedang kerja', '#22b866'], blocked: ['tunggu', 'Nunggu kamu', '#ff8a1f'], review_ready: ['tunggu', 'Siap kamu cek', '#ff8a1f'], done: ['santai', 'Selesai', '#5b9cff'], failed: ['santai', 'Gagal', '#e8433a'], stopped: ['santai', 'Berhenti', '#8a8a8a'] };
   const dekat = (x, z) => ['PN', 'PS', 'PW', 'PE'].map(n => NODES[n]).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0], PLZ = [37, 1.6];
   const TEMPAT = {
@@ -167,16 +167,24 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     tunggu: Array.from({ length: 14 }, (_, i) => { const a = i * 2.6928 + (i < 7 ? .4 : .85), R = i < 7 ? 3 : 4.6, x = PLZ[0] + Math.cos(a) * R * 1.25, z = PLZ[1] + Math.sin(a) * R * .95; return { x, z, ry: Math.atan2(-Math.cos(a), -Math.sin(a)), pose: 'lambai', ex: [[x, z], dekat(x, z)] }; }),
     santai: LEISURE.filter(q => !q.rokok).map(q => ({ ...q, ex: exSpot(q) })),
   };
+  /* peran ditebak dari judul thread di sini (tanpa AI, nol token), kecuali thread mengirim perannya sendiri. Urutan menentukan. */
+  const PERAN = [[/\b(video|reels?|film|animasi intro)\b/i, 'EDITOR VIDEO'], [/^(perbaiki|tambah\w*|pisahkan|tutup|tampilkan|pasang|sambung\w*|hapus|sederhanakan|percepat|beri label)\b|\b(bug|kode|repo|worker|server)\b/i, 'PROGRAMMER'], [/^(uji|tes|cek|periksa)\b/i, 'PENGUJI'], [/\b(riset|pesaing|tren|pasar)\b/i, 'RISET'],
+    [/\b(konten|caption|story|promo|instagram|ig|feed)\b/i, 'KONTEN'], [/\b(desain|foto|gambar|logo|lookbook|mockup)\b/i, 'DESAINER'], [/\b(jual|jualan|penjualan|penawaran|iklan|dm|kreator)\b/i, 'PENJUALAN'], [/\b(keuangan|untung|modal|biaya)\b/i, 'KEUANGAN'], [/\b(laporan|analisis|analisa|insight|angka|pelajari)\b/i, 'ANALIS'], [/\b(web|situs|halaman|toko|admin|game|city|kota)\b/i, 'PROGRAMMER']];
+  const peranDari = q => { const r = String(q.peran || '').trim().toUpperCase(); if (/^[A-Z][A-Z ]{1,17}$/.test(r)) return r; const j = String(q.judul || ''), k = PERAN.find(([re]) => re.test(j)); return k ? k[1] : 'ASISTEN'; };
+  /* tugas hilang dari kantor setelah sekian jam tanpa kabar (thread aslinya tidak disentuh). Peran tanpa tugas ikut keluar. */
+  const SIMPAN = { done: 2, failed: 24, stopped: 2, working: 6, blocked: 24, review_ready: 24 }, URUT = ['working', 'blocked', 'review_ready', 'failed', 'done', 'stopped'];
   let CL = [], cData = null, cErr = '', cT = 0, bos = null;
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
-  const ucap = (teks, a) => cData && cData.mode === 'hemat' && a ? teks + ', data ' + jam(a) : teks;   // mode hemat: jamnya ditulis supaya tidak dikira data baru
-  function terima(d) {   // data dari Worker: { diperbarui, proyek, threads: [{ id, judul, state, aktif }] }
-    cData = d; const l = (d.threads || []).slice(0, 24); CL.filter(c => !l.some(q => q.id === c.id)).forEach(c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); }); CL = CL.filter(c => l.some(q => q.id === c.id));
-    for (const q of l) { let c = CL.find(z => z.id === q.id), baru = !c; if (!c) { const n = [...q.id].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: q.id, fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
-      const [jenis, teks, warna] = ST[q.state] || ST.stopped, ganti = c.jenis !== jenis; Object.assign(c, { name: q.judul, jenis, status: teks, warna, aktif: q.aktif, say: ucap(teks, q.aktif) }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
-    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan ke thread' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
-    segarkan(); dirty = 3;
+  function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
+    cData = d; const kini = d.mode === 'hemat' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // mode hemat: umur dihitung dari data terakhir, jadi isi kantor ikut diam
+    for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = peranDari(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
+    CL = CL.filter(c => { if (tim.has(c.id)) return true; if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); return false; });
+    for (const [p, tugas] of tim) { tugas.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
+      let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: p, name: p, fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
+      const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis; Object.assign(c, { tugas, jenis, status: teks, warna, say: '' }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
+    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
+    segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
   async function tarik() { if (!getClaude) return; try { terima(await getClaude()); cErr = ''; } catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); } }
   /* mode status: 'langsung' = tiap thread melapor saat mulai / berhenti (pakai sedikit token Claude), 'hemat' = tidak ada laporan sama sekali, status diam di data terakhir */
@@ -185,7 +193,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const pesan = (judul, teks, link) => { tutupInfo(); const url = cData && cData.proyek, ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = judul; em.textContent = hemat() ? 'Hemat token' : 'Langsung'; em.style.background = hemat() ? '#ffca1f' : '#22b866'; info.querySelector('p').textContent = teks; ib.textContent = '';
     if (link && url && /^https:\/\/claude\.ai\//.test(url)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = url; a.textContent = 'Buka chat proyek'; ib.append(a); } info.hidden = false; };
   swL.onclick = async () => { if (swL.disabled || !setMode) return; const m = hemat() ? 'langsung' : 'hemat'; swL.disabled = true;
-    try { const d = await setMode(m); cData.mode = d.mode; cData.catatan = d.catatan; cErr = ''; segarkan(); CL.forEach(c => { c.say = ucap(c.status, c.aktif); }); dirty = 3;
+    try { const d = await setMode(m); cData.mode = d.mode; cData.catatan = d.catatan; cErr = ''; terima(cData);
       if (m === 'hemat') pesan('Mode hemat menyala', d.catatan === 'hemat' ? 'Tidak ada token Claude yang dipakai untuk kantor ini. Status berhenti di data terakhir.' : 'Situs berhenti menerima kabar. Thread yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua thread berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan status langsung" di chat proyek.', d.catatan !== 'hemat');
       else if (d.catatan === 'hemat') pesan('Tinggal satu langkah', 'Claude masih mencatat mode hemat. Tulis "nyalakan status langsung" di chat proyek supaya thread mulai melapor lagi.', true); else pesan('Mode langsung menyala', 'Tiap thread melapor saat mulai dan berhenti bekerja. Ini memakai sedikit token Claude.'); }
     catch (e) { segarkan(); pesan('Belum bisa diganti', e.message || 'Coba lagi sebentar.'); } swL.disabled = false; };
@@ -234,12 +242,16 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   repEl.querySelector('[data-x]').onclick = () => { repEl.hidden = true; }; repEl.querySelector('[data-ai]').onclick = () => openRep(true);
   const tutupInfo = () => { sel = null; info.hidden = true; dirty = 2; };
   $('.tv-ix').onclick = tutupInfo;
-  function bukaInfo(e) {
-    sel = e; $('.tv-hint').classList.add('off'); const [nm, st, ds, bt] = [info.querySelector('b'), info.querySelector('em'), info.querySelector('p'), info.querySelector('.tv-ib')]; bt.textContent = ''; nm.textContent = e.name;
-    if (claude) { st.textContent = e.status; st.style.background = e.warna; ds.textContent = e.jenis === 'bos' ? 'Koordinator menerima permintaanmu di chat proyek lalu membuka thread untuk tiap pekerjaan.' : e.aktif ? 'Aktivitas terakhir ' + new Date(e.aktif).toLocaleDateString('id-ID', { day: 'numeric', month: 'long' }) + ', ' + jam(e.aktif) + '.' : '';
-      const url = cData && cData.proyek; if (url && /^https:\/\/claude\.ai\//.test(url)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = e.jenis === 'bos' ? url : url + '?thread=' + encodeURIComponent(e.id); a.textContent = e.jenis === 'bos' ? 'Buka chat proyek' : 'Buka thread'; bt.append(a); } }
+  function isiInfo(e) {
+    const [nm, st, ds, bt] = [info.querySelector('b'), info.querySelector('em'), info.querySelector('p'), info.querySelector('.tv-ib')]; bt.textContent = ''; nm.textContent = e.name;
+    if (claude) { st.textContent = e.status; st.style.background = e.warna; const url = cData && /^https:\/\/claude\.ai\//.test(cData.proyek || '') ? cData.proyek : '';
+      const taut = (kelas, href) => { const a = document.createElement(href ? 'a' : 'div'); a.className = kelas; if (href) { a.target = '_blank'; a.rel = 'noopener'; a.href = href; } return a; };
+      if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di chat proyek, lalu membagikannya ke karyawan.'; if (url) { const a = taut('btn pri', url); a.textContent = 'Buka chat proyek'; bt.append(a); } }
+      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', url && url + '?thread=' + encodeURIComponent(q.id)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j, k); bt.append(a); } } }
     else { st.textContent = e.w && (!e.mode || e.mode === 'desk') ? 'Kerja' : e.mode === 'break' ? 'Istirahat' : 'Santai'; st.style.background = e.w ? '#22b866' : '#ffb020'; ds.textContent = e.say || e.task || 'Belum ada tugas.'; if (e.role === 'MANAGER') { const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Lihat laporan'; b.onclick = () => openRep(false); bt.append(b); } }
-    info.hidden = false; const p = e.fig.g.position; O.tx = p.x; O.tz = p.z; O.rad = Math.min(O.rad, W < 620 ? 46 : 40); dirty = 2;
+  }
+  function bukaInfo(e) {
+    sel = e; $('.tv-hint').classList.add('off'); isiInfo(e); info.scrollTop = 0; info.hidden = false; const p = e.fig.g.position; O.tx = p.x; O.tz = p.z; O.rad = Math.min(O.rad, W < 620 ? 46 : 40); dirty = 2;
   }
   let S = null, stT = 0;
   function pull() {
