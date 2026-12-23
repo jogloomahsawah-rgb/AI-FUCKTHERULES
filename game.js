@@ -1,7 +1,8 @@
-import { initTopView } from './topview.js?v=7';
+import { initTopView } from './topview.js?v=8';
+import { api as apiAI } from './aichat.js?v=2';
 import { S, initShop, bindUI, openCatalog, openProduct, openCart, openCheckout, openReceipt, hasReceipt, closePanel, panelOpen, cartCount, showRaw, getBannerText, rp, MAIN_ORIGIN, logout, esc } from './shop.js?v=20261032';
 import { initPhone } from './phone.js?v=20261110';
-import { buildOffice } from './office.js?v=10';
+import { buildOffice } from './office.js?v=11';
 let OFF = null;
 const $ = s => document.querySelector(s);
 const cv = $('#game');
@@ -341,9 +342,9 @@ function buildWorld() {
   [-.12, .12].forEach(x => cyl(.014, .014, .7, metal, x, 1.05, 6.02));
   bx(2, .01, .14, new THREE.MeshBasicMaterial({ color: 0xe8ff3a }), 0, .006, 5.55, { rs: false });
   /* jalan di luar (terlihat lewat kaca) */
-  const sw = new THREE.Mesh(new THREE.PlaneGeometry(60, 3), tm(T.pave, 60, 3, 2, { r: .85 })); sw.rotation.x = -Math.PI / 2; sw.position.set(0, 0, 7.6); sw.receiveShadow = true; scene.add(sw);
+  const sw = new THREE.Mesh(new THREE.PlaneGeometry(38, 3), tm(T.pave, 38, 3, 2, { r: .85 })); sw.rotation.x = -Math.PI / 2; sw.position.set(-10.9, 0, 7.6); sw.receiveShadow = true; scene.add(sw);
   const rd = new THREE.Mesh(new THREE.PlaneGeometry(60, 9), tm(T.asph, 60, 9, 2, { r: .95 })); rd.rotation.x = -Math.PI / 2; rd.position.set(0, -.1, 13.6); scene.add(rd);
-  bx(60, .14, .2, M({ color: 0x777b80, roughness: .9 }), 0, -.02, 9.15);
+  bx(38, .14, .2, M({ color: 0x777b80, roughness: .9 }), -10.9, -.02, 9.15);
   for (let x = -26; x <= 26; x += 4) bx(2.2, .01, .14, new THREE.MeshBasicMaterial({ color: 0xdedede }), x, -.088, 13.6, { rs: false });
   bx(60, 9, 1, brickM(60, 9), 0, 4.5, 19.2);
   const litM = new THREE.MeshBasicMaterial({ color: 0xa9c8e0 }), darkM = new THREE.MeshBasicMaterial({ color: 0x5d7893 });
@@ -412,7 +413,7 @@ function buildWorld() {
   FPH.visible = false;
   try { OFF = buildOffice({ THREE, scene, M, ctex, tm, T, bx, pln, makeHuman, animHuman, say, S, toast, getHangers: () => hangers, getSolids: () => solids, lightsQ, SPOTS, STATIC: STATIC_SOLIDS, openProduct, closePanel, CM }); } catch (e) { console.error('office gagal', e); OFF = null; }
   lightsQ.forEach(([l, mq]) => { l.visible = Q >= mq; if (l.userData.hi) l.intensity = Q >= 2 ? l.userData.hi : l.userData.lo; });
-  try { TV = initTopView({ THREE, getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
+  try { TV = initTopView({ THREE, getClaude: () => apiAI('/claude'), getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
   placeMirror(MIRI); bakeStatic();
 }
 function drawScreen() {
@@ -514,7 +515,11 @@ const VMS = ['tpv', 'fpv', 'atas']; let vm = localStorage.getItem('fvckgame.vm')
 let fp = vm === 'fpv', topv = vm === 'atas';
 const setVM = v => { vm = v; fp = v === 'fpv'; topv = v === 'atas'; localStorage.setItem('fvckgame.vm', v); $('#bView').textContent = v.toUpperCase(); };
 setVM(vm);
-const nextVM = () => setVM(VMS[(VMS.indexOf(vm) + 1) % 3]);
+/* tombol Claude: buka kantor Claude (tampilan atas), tekan lagi = kembali ke sudut pandang sebelumnya */
+let claudeOn = false, vmSebelum = vm;
+const setClaude = on => { if (on === claudeOn || !TV) return; claudeOn = on; if (on) vmSebelum = vm; setVM(on ? 'atas' : vmSebelum); if (on) localStorage.setItem('fvckgame.vm', vmSebelum); TV.setClaude(on); const b = $('#bClaude'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); $('#bView').hidden = on; };
+$('#bClaude').addEventListener('click', () => { setClaude(!claudeOn); beep('step'); });
+const nextVM = () => claudeOn ? setClaude(false) : setVM(VMS[(VMS.indexOf(vm) + 1) % 3]);
 $('#bView').addEventListener('click', () => { nextVM(); beep('step'); });
 addEventListener('keydown', e => { if (!paused && (e.key === 'v' || e.key === 'V')) nextVM(); });
 addEventListener('keydown', e => {
@@ -667,7 +672,7 @@ if (renderer) {
 /* ---------- alur layar ---------- */
 const howHTML = `<div class="note"><b>DESKTOP</b><br>WASD = jalan · geser mouse (tahan klik) / ← → = putar kamera · E = ambil baju / interaksi · V = ganti sudut pandang (orang ketiga/orang pertama) · ESC = tutup panel.</div>
 <div class="note"><b>MOBILE</b><br>Joystick kiri bawah = jalan · geser layar = putar kamera · tombol E (atau tap tulisan "TAP …") = interaksi · tombol TPV/FPV di atas = ganti sudut pandang.</div>
-<div class="note"><b>KANTOR ADMIN</b><br>Jalan ke OFFICE lewat pintu di sisi kanan toko. Kantor sekarang berupa pulau: enam paviliun terpisah (MANAGER, OPERASIONAL, MARKETING dengan creative, konten IG, dan pemasaran, DEVELOPMENT, RAPAT, KEUANGAN dengan papan grafik hidup) mengelilingi PLAZA terbuka, ditambah KOLAM RENANG, BAR, dan LOUNGE di sisi timur. Agen jalan kaki lewat jalan pulau untuk saling lapor, dan istirahat ke kolam, bar, lounge, atau plaza. Tombol TPV / FPV / ATAS mengganti sudut pandang: ATAS = peta kantor (geser untuk memutar, cubit untuk zoom). Chat AI ada di aplikasi AI di dalam HP. Ini bukan web pelanggan, tidak ada fitur belanja.</div>
+<div class="note"><b>KANTOR ADMIN</b><br>Jalan ke OFFICE lewat pintu di sisi kanan toko, ikuti jalan desa sebentar sampai gapura villa. Isinya enam paviliun (MANAGER, OPERASIONAL, MARKETING dengan creative, konten IG, dan pemasaran, DEVELOPMENT, RAPAT, KEUANGAN dengan papan grafik hidup) mengelilingi PLAZA terbuka, ditambah KOLAM RENANG, BAR, LOUNGE, RUMAH VILLA, TAMAN, LAPANGAN futsal, dan PANTAI di sisi timur. Tombol CLAUDE membuka kantor Claude: tiap karakter adalah satu thread di proyek Claude (di meja = sedang kerja, di plaza = menunggu kamu, santai = selesai). Animasinya bisa dimatikan. Agen jalan kaki untuk saling lapor, dan istirahat ke tempat santai. Tombol TPV / FPV / ATAS mengganti sudut pandang: ATAS = peta kantor (geser untuk memutar, cubit untuk zoom). Chat AI ada di aplikasi AI di dalam HP. Ini bukan web pelanggan, tidak ada fitur belanja.</div>
 <div class="note">Aksesoris ada di <b>meja AKSESORIS</b> (dinding kiri, di samping kaca). Dekati meja lalu tekan E. Aksesoris juga ada di KATALOG → chip AKSESORIS.</div>
 <div class="note">Coba tendang bola di lantai. Cari papan drop di dinding belakang.</div>`;
 function play() {

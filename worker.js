@@ -681,6 +681,10 @@ export default {
       const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await admin(e, tok);
       if (!em) return out({ error: 'Bukan admin' }, 403);
       if (path === '/me' && req.method === 'GET') return out({ ok: true, email: em, penyedia: { gemini: has(e, 'gemini'), groq: has(e, 'groq'), bansos: has(e, 'bansos'), cfai: has(e, 'cfai') }, sa: !!e.FIREBASE_SA, keuangan: !!e.FIREBASE_SA_KEUANGAN, aksi_otomatis: Object.keys(EXEC) });   // gerbang kantor (aichat.js) + cek koneksi
+      if (path === '/claude' && req.method === 'GET') {   // status thread proyek Claude (kantor Claude di tampilan atas). Diisi Claude ke KV; situs hanya membaca, dan hanya admin.
+        if (!e.CLAUDE_KV) return out({ error: 'KV belum dipasang' }, 503);
+        const d = await e.CLAUDE_KV.get('status', 'json'); return out(d || { diperbarui: '', threads: [] });
+      }
       // ---- v3: aplikasi HP admin. Semua lewat Worker + service account, jadi tidak bergantung pada rules Firestore. ----
       if (['/ringkasan', '/agen', '/agen/jalankan', '/persetujuan', '/persetujuan/putuskan', '/draf', '/draf/status', '/laporan', '/laporan/buat', '/rutin', '/memori'].includes(path)) {
         if (!e.FIREBASE_SA) return out({ error: 'Secret FIREBASE_SA belum diisi di Cloudflare, jadi fitur ini belum bisa dipakai.' }, 503);

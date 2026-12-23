@@ -1,152 +1,292 @@
-// Tampilan ATAS: denah lengkap gaya kardus = TOKO + KANTOR (pulau: paviliun, plaza, kolam, bar, lounge).
-// KANTOR = pulau dengan 6 paviliun terpisah + plaza, kolam, bar, lounge. Tanpa karakter pemain dan tanpa joystick. Geser = putar, dua jari = zoom + geser peta, scroll = zoom.
-// Agen kantor berjalan ke kolam / bar / lounge / plaza saat tidak ada kerjaan. KASIR dan STOK-BOT mengikuti posisi asli dari office.js.
-import { ROOMS, DOORS, AGENTS, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE, FLOORS, ZONES, DECOR, joinPath, OFFICE_X2, OZ1, OZ2 } from './layout.js?v=4';
-export function initTopView({ THREE, getState, getHangers, report }) {
+// Tampilan ATAS: denah lengkap = TOKO + JALAN DESA + KANTOR VILLA (paviliun, plaza, kolam, bar, lounge, taman, lapangan, pantai).
+// Tanpa karakter pemain dan tanpa joystick. Geser = putar, dua jari = zoom + geser peta, scroll = zoom, ketuk karakter = info.
+// Dua isi, satu tempat:
+//   mode BIASA  = karyawan AI toko (status dari office.js). Saat tidak ada kerjaan mereka jalan ke kolam / bar / pantai / dll.
+//   mode CLAUDE = thread di proyek Claude (status dari Worker /claude): kerja = di meja, menunggu pemilik = di plaza, selesai = santai.
+import { ROOMS, DOORS, AGENTS, CADANGAN, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE, ZONES, NODES, LANE, VX1, joinPath, OFFICE_X2, OZ1, OZ2 } from './layout.js?v=5';
+import { makeKit, buildVilla, waterTexture, LAUT } from './villa.js?v=1';
+
+const HALUS = matchMedia('(pointer:coarse)').matches ? 2048 : 4096;   // ketajaman bayangan
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), PI = Math.PI;
+const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
+
+export function initTopView({ THREE, getState, getHangers, report, getClaude }) {
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
-  wrap.innerHTML = '<canvas></canvas><div class="tv-cards"></div><div class="tv-labels"></div><div class="tv-hint">Geser: putar · cubit: zoom · dua jari: geser peta · ketuk MANAGER untuk laporan</div><div class="tv-rep" hidden><div class="tv-rep-in"><pre></pre><div class="tv-rep-b"><button data-ai>Ringkas dengan AI</button><button data-x>Tutup</button></div></div></div>';
+  wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
+  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-sw" role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
+  <button class="tv-fit" aria-label="Lihat seluruh kantor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+  <div class="tv-hint">Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info</div>
+  <div class="tv-info" hidden><button class="tv-ix" aria-label="Tutup">✕</button><b></b><em></em><p></p><div class="tv-ib"></div></div>
+  <div class="tv-rep" hidden><div class="tv-rep-in"><pre></pre><div class="tv-rep-b"><button data-ai>Ringkas dengan AI</button><button data-x>Tutup</button></div></div></div>`;
   document.body.appendChild(wrap);
-  const cv = wrap.querySelector('canvas'), cards = wrap.querySelector('.tv-cards'), labs = wrap.querySelector('.tv-labels'), repEl = wrap.querySelector('.tv-rep'), repPre = repEl.querySelector('pre');
-  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.setClearColor(0x0b1226);
-  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(38, 1, .1, 300);
-  sc.add(new THREE.HemisphereLight(0xffffff, 0x9a8f80, 1.55)); const dl = new THREE.DirectionalLight(0xffffff, .9); dl.position.set(-8, 20, 12); sc.add(dl);
-  const mat = {}, mt = c => mat[c] || (mat[c] = new THREE.MeshLambertMaterial({ color: c }));
-  const box = (w, h, d, c, x, y, z, p = sc) => { const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mt(c)); m.position.set(x, y, z); p.add(m); return m; };
-  const cvTex = (n, fn, rx, ry) => { const c = document.createElement('canvas'); c.width = c.height = n; fn(c.getContext('2d'), n); const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rx, ry); t.colorSpace = THREE.SRGBColorSpace; return t; };
-  const floor = (x1, z1, x2, z2, tex) => { const m = new THREE.Mesh(new THREE.BoxGeometry(x2 - x1, .2, z2 - z1), new THREE.MeshLambertMaterial({ map: tex })); m.position.set((x1 + x2) / 2, -.1, (z1 + z2) / 2); sc.add(m); };
-  const wall = (x1, z1, x2, z2, c = 0xf3f2ee, h = 1.2) => box(Math.abs(x2 - x1) || .25, h, Math.abs(z2 - z1) || .25, c, (x1 + x2) / 2, h / 2, (z1 + z2) / 2);
-  const label = (txt, x, z) => { const c = document.createElement('canvas'); c.width = 256; c.height = 64; const g = c.getContext('2d'); g.fillStyle = 'rgba(10,10,10,.55)'; g.fillRect(0, 0, 256, 64); g.fillStyle = '#e8ff3a'; g.font = '900 40px Impact,sans-serif'; g.textAlign = 'center'; g.fillText(txt, 128, 47); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; const m = new THREE.Mesh(new THREE.PlaneGeometry(2.6, .65), new THREE.MeshBasicMaterial({ map: t, transparent: true })); m.rotation.x = -Math.PI / 2; m.position.set(x, .06, z); sc.add(m); };
+  const $ = s => wrap.querySelector(s), cv = $('canvas'), cards = $('.tv-cards'), labs = $('.tv-labels'), cbar = $('.tv-cbar'), info = $('.tv-info'), repEl = $('.tv-rep'), repPre = repEl.querySelector('pre');
+  const r = new THREE.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' }); r.setPixelRatio(Math.min(devicePixelRatio, 2));
+  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;   // bayangan bangunan cukup digambar sekali; karakter pakai bayangan bulat
+  const sc = new THREE.Scene(), cam = new THREE.PerspectiveCamera(30, 1, 3, 520);
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xffffff, 1), sun = new THREE.DirectionalLight(0xffffff, 1); sc.add(hemi, sun, sun.target);
+  sun.target.position.set(38, 0, 1); sun.castShadow = true; sun.shadow.mapSize.set(HALUS, HALUS); sun.shadow.bias = -.0006; sun.shadow.normalBias = .06;
+  { const c = sun.shadow.camera; c.left = -52; c.right = 52; c.top = 30; c.bottom = -30; c.near = 10; c.far = 130; }
+  sc.fog = new THREE.Fog(0xffffff, 170, 420); sc.background = new THREE.Color();
 
-  /* lantai */
-  const wood = cvTex(128, (g, n) => { for (let i = 0; i < 8; i++) { g.fillStyle = i % 2 ? '#e9a95f' : '#f0b469'; g.fillRect(0, i * 16, n, 14); g.fillStyle = '#c98a45'; g.fillRect(0, i * 16 + 14, n, 2); } }, 10, 6);
-  const tile = cvTex(64, (g, n) => { g.fillStyle = '#dedad2'; g.fillRect(0, 0, n, n); g.fillStyle = '#c9c4ba'; g.fillRect(0, 0, n, 2); g.fillRect(0, 0, 2, n); }, 16, 12);
-  const tileK = cvTex(64, (g, n) => { g.fillStyle = '#d4ebf2'; g.fillRect(0, 0, n, n); g.fillStyle = '#b9d9e4'; g.fillRect(0, 0, n, 2); g.fillRect(0, 0, 2, n); }, 7, 6);
-  const grass = cvTex(64, (g, n) => { g.fillStyle = '#7ccf6a'; g.fillRect(0, 0, n, n); g.fillStyle = '#6dc15c'; for (let i = 0; i < 14; i++) g.fillRect((i * 37) % n, (i * 23) % n, 6, 6); }, 4, 4);
-  const sea = new THREE.Mesh(new THREE.BoxGeometry(200, .2, 200), new THREE.MeshLambertMaterial({ color: 0x3bb5e8 })); sea.position.set(30, -.45, 0); sc.add(sea);
-  floor(-8.1, -6.1, 8.1, 6.1, tile); floor(8.1, OZ1, OFFICE_X2, OZ2, wood);
-  FLOORS.forEach(([x1, z1, x2, z2, c]) => box(x2 - x1, .05, z2 - z1, c, (x1 + x2) / 2, .03, (z1 + z2) / 2));
-  ROOMS.forEach(r => box(r.x2 - r.x1 - .6, .05, r.z2 - r.z1 - .6, r.rug, (r.x1 + r.x2) / 2, .06, (r.z1 + r.z2) / 2));
-  label('TOKO', -6.2, -5.2); ROOMS.forEach(r => label(r.name, r.lab[0], r.lab[1])); ZONES.forEach(z => label(z.name, z.lab[0], z.lab[1]));
+  /* suasana: siang untuk kantor biasa, sore keemasan untuk kantor Claude */
+  const laut = new THREE.MeshBasicMaterial({ map: waterTexture(THREE, '#2fb4e0', .28) }), dangkal = new THREE.MeshBasicMaterial(), buih = new THREE.MeshBasicMaterial();
+  laut.map.repeat.set(110, 110);
+  const TEMA = {
+    biasa: { sky: 0xbfeaf7, laut: 0xffffff, dangkal: 0x7fdcec, buih: 0xe9fbfb, hs: 0xffffff, hg: 0xd9cfae, hi: 1.75, sc: 0xfff1d6, si: 2.0, sp: [14, 46, 30] },
+    claude: { sky: 0xffd9b8, laut: 0xe9c9c4, dangkal: 0x9fd2cf, buih: 0xfff0dd, hs: 0xffe6d2, hg: 0xd8a98a, hi: 1.7, sc: 0xffc58a, si: 2.1, sp: [2, 30, 30] },
+  };
 
-  /* dinding rendah (denah rumah boneka): toko + pagar tanaman keliling pulau + dinding paviliun dari layout.js */
-  wall(-8.1, -6.1, 8.1, -6.1); wall(-8.1, -6.1, -8.1, 6.1); wall(-8.1, 6.1, 8.1, 6.1, 0xbfe0f7, .9);
-  wall(8.1, -6.1, 8.1, .9); wall(8.1, 2.3, 8.1, 6.1);
-  [[8.1, OZ1, OFFICE_X2, OZ1], [OFFICE_X2, OZ1, OFFICE_X2, OZ2], [8.1, OZ2, OFFICE_X2, OZ2], [8.1, OZ1, 8.1, -6.1], [8.1, 6.1, 8.1, OZ2]].forEach(([x1, z1, x2, z2]) => wall(x1, z1, x2, z2, 0x4aa35a, .8));
-  [-4.5, 0, 4.5].forEach(x => box(1.4, .5, .1, 0xbfe0f7, x, .85, -6.0));
-  WALLS.forEach(([x1, z1, x2, z2]) => wall(x1, z1, x2, z2, 0xe7e4dc, .9));
+  /* ---------- dunia diam ---------- */
+  const matV = new THREE.MeshLambertMaterial({ vertexColors: true }), matG = new THREE.MeshBasicMaterial({ vertexColors: true }), wT = waterTexture(THREE), matW = new THREE.MeshBasicMaterial({ map: wT });
+  const blok = (g, m, sh) => { if (!g) return null; const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = !!sh; sc.add(o); return o; };
+  const DESKS = [...AGENTS, ...CADANGAN];
+  const world = buildVilla(THREE, { atas: true, extra: (k, { deck, tiles, P }) => {
+    const Wh = 0xfaf6ec, Tk = 0xb9824d;
+    /* TOKO: lantai, dinding rendah, etalase, kasir, meja aksesoris */
+    k.box(18.6, .4, 15.4, 0xd9d2c4, -.5, -.3, .2, { r: 0, ao: 0 }); tiles(-9.4, -7.2, 8.4, 7.6, 0xd8d2c6, -.06, 1.5); tiles(-8, -6, 8, 6, 0xf0ece2, .05, 1.35);
+    const wall = (x1, z1, x2, z2, c = Wh, h = 1.15, cap = Tk) => { const w = Math.abs(x2 - x1) || .24, d = Math.abs(z2 - z1) || .24, x = (x1 + x2) / 2, z = (z1 + z2) / 2; k.box(w, h, d, c, x, h / 2, z).box(w + .06, .09, d + .06, cap, x, h + .04, z); };
+    wall(-8.1, -6.1, 8.1, -6.1, Wh, 1.5, 0x1a1a1a); wall(-8.1, -6.1, -8.1, 6.1, Wh, 1.5, 0x1a1a1a); wall(8.1, -6.1, 8.1, .9, Wh, 1.5, 0x1a1a1a); wall(8.1, 2.3, 8.1, 6.1, Wh, 1.5, 0x1a1a1a); wall(-8.1, 6.1, -1, 6.1, 0xbfe3f2, 1, 0x1a1a1a); wall(1, 6.1, 8.1, 6.1, 0xbfe3f2, 1, 0x1a1a1a);
+    k.box(3.2, 1.05, .9, 0x1e1e1e, 5, .52, 3.5).box(3.36, .1, 1.04, 0xfffdf3, 5, 1.1, 3.5).box(.5, .36, .06, 0x33363b, 4.4, 1.36, 3.4).box(3.2, 1.9, .3, 0x2b2b2b, 5, .95, 2.1); [.4, 1, 1.6].forEach((y, i) => { for (let j = 0; j < 6; j++) k.box(.4, .3, .25, [0x141414, 0xf2f2ee, 0xe8433a, 0x2c4a7a][(j + i) % 4], 3.75 + j * .48, y + .2, 2.3); });
+    k.box(.9, .8, 2, 0xe3c28f, -7.3, .4, 1.85); for (let i = 0; i < 5; i++) k.box(.22, .16, .22, [0xffca1f, 0x141414, 0xe8433a, 0xffffff, 0x45e08f][i], -7.3, .88, 1.1 + i * .36); k.box(4.2, .1, 2.6, 0xe8433a, -.2, .05, 1.8, { r: 0, ao: 0 }).box(3.8, .1, 2.2, 0xffca1f, -.2, .056, 1.8, { r: 0, ao: 0 });
+    k.box(1.8, .42, .8, 0x2b2f3a, -.2, .28, 2.2).box(1.8, .4, .22, 0x2b2f3a, -.2, .62, 2.52); [[-7.3, -5.3], [7.3, -5.3], [-7.3, 5.2]].forEach(([x, z]) => k.at(x, z, 0, 1.2, () => P.tanaman(k)));
+    /* PAVILIUN: lantai + karpet, dinding, rangka kayu di pintu, isi tiap ruangan */
+    ROOMS.forEach(q => { const cx = (q.x1 + q.x2) / 2, cz = (q.z1 + q.z2) / 2, w = q.x2 - q.x1, d = q.z2 - q.z1; tiles(q.x1, q.z1, q.x2, q.z2, 0xf3ead8, .075, 1.1); k.box(w - 1.5, .04, d - 1.1, q.rug, cx, .1, cz, { r: 0, ao: 0 }).box(w - 1.8, .04, d - 1.4, new THREE.Color(q.rug).lerp(new THREE.Color(0xffffff), .16).getHex(), cx, .106, cz, { r: 0, ao: 0 }); });
+    WALLS.forEach(([a, b, c, d]) => wall(a, b, c, d, Wh, .95));
+    DOORS.forEach(d => { [-1, 1].forEach(s => k.box(.2, 1.9, .34, Tk, d.x + s * d.w / 2, .95, d.z)); k.box(d.w + .5, .18, .4, Tk, d.x, 1.95, d.z); k.box(d.w, .04, .8, 0x3b3f45, d.x, .09, d.z + d.side * .62, { r: 0 }); });
+    const rm = n => ROOMS.find(q => q.name === n), pot = (x, z, s = 1) => k.at(x, z, x + z, s, () => P.tanaman(k)), rak = (x, z, w) => { k.box(w, 1.25, .36, Tk, x, .7, z); [.42, .82].forEach((y, j) => { for (let i = 0; i < w / .17 - 1; i++) k.box(.12, .26 + (i * 7 + j) % 3 * .03, .2, [0xe8433a, 0xffca1f, 0x2b8cff, 0xffffff, 0x45b08f][(i * 3 + j) % 5], x - w / 2 + .16 + i * .17, y + .12, z + .14, { r: 0 }); }); };
+    { const q = rm('MANAGER'); rak(q.x1 + 1.5, q.z1 + .4, 2); pot(q.x2 - .6, q.z1 + .6, 1.2); pot(q.x1 + .55, q.z2 - .55); k.cyl(.1, .16, .24, 0xffca1f, q.x1 + 2.2, 1.46, q.z1 + .4).ball(.14, 0xffca1f, q.x1 + 2.2, 1.68, q.z1 + .4); }
+    { const q = rm('OPERASIONAL'); [[0, 0], [.72, 0], [.3, .62]].forEach(([a, y]) => k.box(.66, .58, .56, 0xc99b62, q.x1 + .8 + a, .4 + y, q.z1 + .65).box(.12, .59, .57, 0xe9d3a6, q.x1 + .8 + a, .4 + y, q.z1 + .65, { r: 0 })); rak(q.x2 - 1.5, q.z1 + .4, 1.9); pot(q.x2 - .55, q.z2 - .55); }
+    { const q = rm('MARKETING'); [0x141414, 0xf4f1ea].forEach((c, i) => { const x = q.x1 + .8 + i * .85, z = q.z1 + .6; k.cyl(.2, .22, .06, 0x33363b, x, .12, z).box(.05, .7, .05, 0x33363b, x, .45, z).box(.44, .6, .26, c, x, 1.05, z).box(.76, .2, .22, c, x, 1.24, z).ball(.09, 0xe3c28f, x, 1.45, z); }); k.box(2, 1.05, .08, 0xffffff, q.x2 - 1.6, 1.05, q.z1 + .28); [[-.6, .2, 0xff5fa2], [0, .25, 0xffca1f], [.55, .1, 0x2bb8ff], [-.3, -.22, 0x45e08f], [.35, -.25, 0x141414]].forEach(([a, b, c]) => k.box(.42, .32, .04, c, q.x2 - 1.6 + a, 1.05 + b, q.z1 + .34, { r: 0 })); pot(q.x1 + .5, q.z2 - .5); }
+    { const q = rm('DEVELOPMENT'); [0, .7].forEach(a => { k.box(.6, 1.5, .5, 0x23262c, q.x2 - .7 - a, .85, q.z1 + .5); for (let i = 0; i < 5; i++) k.box(.4, .05, .03, i % 2 ? 0x45e08f : 0x2bb8ff, q.x2 - .7 - a, .4 + i * .24, q.z1 + .77, { k: 'nyala', r: 0 }); }); pot(q.x1 + .5, q.z1 + .5); }
+    { const q = rm('RAPAT'), x = (q.x1 + q.x2) / 2, z = (q.z1 + q.z2) / 2; k.box(2.5, .1, 1.15, 0xc48b55, x, .8, z).box(.9, .7, .5, 0x7a5230, x, .42, z).box(.4, .03, .3, 0xffffff, x - .5, .87, z).box(.4, .03, .3, 0xffffff, x + .5, .87, z + .1); [[-.6, -1], [.6, -1], [-.6, 1], [.6, 1]].forEach(([a, b]) => k.box(.54, .1, .5, 0x2f9c95, x + a, .48, z + b * .98).box(.54, .5, .1, 0x2f9c95, x + a, .78, z + b * 1.24).box(.1, .4, .1, 0x33363b, x + a, .26, z + b * .98)); k.box(2, 1, .08, 0xffffff, x + .5, 1.1, q.z2 - .28); }
+    { const q = rm('KEUANGAN'); k.box(.8, .9, .7, 0x3c4650, q.x2 - .7, .55, q.z2 - .6).cyl(.17, .17, .08, 0xffca1f, q.x2 - .7, .6, q.z2 - .98, { rx: PI / 2 }); for (let i = 0; i < 3; i++) k.cyl(.12, .12, .06 + i * .08, 0xffca1f, q.x2 - .95 + i * .26, 1.04 + i * .04, q.z2 - .6); pot(q.x1 + .5, q.z1 + .5); }
+    /* meja kerja + kursi (termasuk meja cadangan untuk karyawan baru) */
+    DESKS.forEach((L, i) => { const { x, z, w } = L; k.box(w, .1, 1.05, 0xf0d9ae, x, .8, z).box(w - .3, .5, .06, 0xd8b981, x, .5, z - .42); [-1, 1].forEach(s => k.box(.1, .72, .9, 0xfffaf0, x + s * (w / 2 - .1), .42, z)); k.box(.34, .04, .24, 0x33363b, x, .87, z - .24).box(.07, .22, .07, 0x33363b, x, .97, z - .24).box(.96, .58, .07, 0x23262c, x, 1.33, z - .24).box(.62, .04, .22, 0xffffff, x, .87, z + .16).box(.12, .04, .16, 0xffffff, x + .44, .87, z + .18);
+      k.cyl(.07, .06, .14, [0xe8433a, 0xffca1f, 0x2b8cff, 0x45b08f][i % 4], x - w / 2 + .28, .92, z + .12); if (i % 2) k.box(.3, .1, .38, 0xffffff, x + w / 2 - .32, .9, z - .1).box(.28, .06, .36, 0xe8433a, x + w / 2 - .32, .97, z - .1); else k.cyl(.09, .07, .13, 0xd98a5f, x + w / 2 - .28, .92, z - .2).ball(.13, 0x5fb255, x + w / 2 - .28, 1.08, z - .2);
+      const c = 0x3f6fb0; k.box(.6, .12, .56, c, x, .5, z + .88).box(.6, .62, .12, c, x, .88, z + 1.2).cyl(.05, .05, .3, 0x33363b, x, .3, z + .88).cyl(.28, .3, .06, 0x33363b, x, .13, z + .88); });
+  } });
+  blok(world.padat, matV, true); blok(world.nyala, matG); blok(world.air, matW);
 
-  /* TOKO: kasir, rak belakang kasir, meja aksesoris, papan drop */
-  box(3.2, 1.05, .9, 0x222222, 5, .52, 3.5); box(3.3, .06, 1, 0xf5f5f5, 5, 1.08, 3.5); box(3.2, 1.9, .3, 0x333333, 5, .95, 2.1); [.4, 1, 1.6].forEach((y, i) => { for (let k = 0; k < 6; k++) box(.4, .3, .25, [0x141414, 0xe9e9e6, 0x7d7d80, 0x2c4a7a][(k + i) % 4], 3.75 + k * .48, y + .2, 2.3); });
-  box(.9, .8, 2, 0xe3c28f, -7.3, .4, 1.85); box(1.4, .9, .1, 0x222222, 5, 1.3, -5.9); box(.6, 1.6, .1, 0xcbd5e1, -6, .9, -5.9);
-  let hgN = -1, hg = null; const PAL = [0x141414, 0xe9e9e6, 0xd9482b, 0x2c4a7a, 0xe3a008, 0x7d7d80];
-  function syncRacks() { const H = (getHangers && getHangers()) || []; if (H.length === hgN) return; hgN = H.length; if (hg) sc.remove(hg); hg = new THREE.Group(); sc.add(hg);
-    H.forEach((h, i) => { const g = new THREE.Group(); g.position.set(h.x, 0, h.z); hg.add(g); box(1.1, .04, .4, 0x222222, 0, .02, 0, g); [-.5, .5].forEach(s => box(.05, 1.6, .05, 0x222222, s, .8, 0, g)); box(1.05, .05, .05, 0x222222, 0, 1.55, 0, g);
-      for (let k = 0; k < 3; k++) box(.28, .55, .07, PAL[(i + k * 2) % PAL.length], -.3 + k * .3, 1.25, 0, g); }); }
+  /* laut + tepi pantai (persegi bersudut bulat) */
+  const bulat = (x1, z1, x2, z2, rad, y, m) => { const s = new THREE.Shape(), w = x2 - x1, h = z2 - z1; s.moveTo(rad, 0); s.lineTo(w - rad, 0); s.quadraticCurveTo(w, 0, w, rad); s.lineTo(w, h - rad); s.quadraticCurveTo(w, h, w - rad, h); s.lineTo(rad, h); s.quadraticCurveTo(0, h, 0, h - rad); s.lineTo(0, rad); s.quadraticCurveTo(0, 0, rad, 0); const o = new THREE.Mesh(new THREE.ShapeGeometry(s, 8), m); o.rotation.x = PI / 2; o.position.set(x1, y, z1); m.side = THREE.DoubleSide; sc.add(o); return o; };
+  { const o = new THREE.Mesh(new THREE.PlaneGeometry(1000, 1000), laut); o.rotation.x = -PI / 2; o.position.set(LAUT.x, -.62, LAUT.z); sc.add(o); }
+  const TANAH = [[-9.8, -7.5, 8.8, 7.9], [8, LANE.z1, VX1 + 1, LANE.z2], [VX1, OZ1, OFFICE_X2, OZ2]];
+  TANAH.forEach(([a, b, c, d]) => { bulat(a - 4.2, b - 4.2, c + 4.2, d + 4.2, 4.6, -.58, dangkal); bulat(a - 1.7, b - 1.7, c + 1.7, d + 1.7, 2.2, -.54, buih); });
 
-  /* dekorasi pulau (kolam, bar, lounge, plaza, pohon): sama dengan kantor 3D, dari layout.js */
-  DECOR.filter(q => q[5] < 3).forEach(([w, h, d, c, x, y, z]) => box(w, h, d, c, x, y, z));   // atap bar (y >= 3) tidak digambar supaya isinya kelihatan dari atas
+  /* nama ruangan di lantai: selalu diputar menghadap kamera (kelipatan 90 derajat) */
+  const papan = [], tulis = (txt, x, z) => { const c = document.createElement('canvas'), g = c.getContext('2d'), F = '800 44px Inter,system-ui,sans-serif'; g.font = F; const w = Math.ceil(g.measureText(txt).width) + 56; c.width = w; c.height = 72; g.font = F; g.fillStyle = '#111'; g.beginPath(); g.roundRect(0, 0, w, 72, 36); g.fill(); g.fillStyle = '#fffdf3'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(txt, w / 2, 38);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; const m = new THREE.Mesh(new THREE.PlaneGeometry(w / 72 * .95, .95), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false })); m.rotation.x = -PI / 2; const h = new THREE.Group(); h.position.set(x, .16, z); h.add(m); sc.add(h); papan.push(h); };
+  tulis('TOKO', -5.6, -4.6); ROOMS.forEach(q => tulis(q.name, (q.x1 + q.x2) / 2, q.lab[1] > 0 ? q.z1 - 1.25 : q.z2 + 1.15)); ZONES.forEach(z => tulis(z.name, z.lab[0], z.lab[1]));
 
-  /* figur kotak: badan, kepala, rambut, tangan, kaki (siap jalan / duduk / mengetik) */
-  const hairC = [0x3b2a1e, 0x1a1a2e, 0x8a5a3b, 0x222222, 0x5a3825];
-  function figure(col, hi, o = {}) {
-    const g = new THREE.Group(), m = new THREE.Group(); g.add(m); sc.add(g);
-    box(.52, .7, .3, col, 0, 1.15, 0, m); box(.4, .4, .4, 0xf2c9a0, 0, 1.75, 0, m); box(.44, .15, .44, hairC[hi % 5], 0, 2.0, .02, m); if (o.cap) box(.46, .1, .5, o.cap, 0, 2.06, -.04, m);
-    const leg = s => { const p = new THREE.Group(); p.position.set(.13 * s, .8, 0); m.add(p); box(.2, .8, .2, o.pants || 0x1f2a44, 0, -.4, 0, p); box(.22, .1, .3, o.shoes || 0x222222, 0, -.78, -.05, p); return p; };
-    const arm = s => { const p = new THREE.Group(); p.position.set(.36 * s, 1.4, 0); m.add(p); box(.14, .5, .14, col, 0, -.22, 0, p); box(.12, .12, .12, 0xf2c9a0, 0, -.52, 0, p); return p; };
-    const lL = leg(-1), lR = leg(1), aL = arm(-1), aR = arm(1), cup = box(.12, .14, .12, 0xffffff, 0, -.62, -.1, aR); cup.visible = false;
-    return { g, m, lL, lR, aL, aR, cup, ph: 0 };
+  /* gantungan baju toko: mengikuti produk asli */
+  let hgN = -1, hg = null; const PAL = [0x141414, 0xf2f2ee, 0xe8433a, 0x2c4a7a, 0xffca1f, 0x7d7d80];
+  function syncRacks() { const H = (getHangers && getHangers()) || []; if (H.length === hgN) return; hgN = H.length; if (hg) { sc.remove(hg); hg.geometry.dispose(); } hg = null; if (!H.length) return; const k = makeKit(THREE);
+    H.forEach((h, i) => k.at(h.x, h.z, 0, 1, () => { k.box(1.1, .06, .4, 0x222222, 0, .1, 0); [-.5, .5].forEach(s => k.box(.06, 1.6, .06, 0x222222, s, .85, 0)); k.box(1.05, .06, .06, 0x222222, 0, 1.6, 0); for (let j = 0; j < 3; j++) k.box(.26, .6, .1, PAL[(i + j * 2) % PAL.length], -.3 + j * .3, 1.22, 0); })); hg = blok(k.geo('padat'), matV, true); r.shadowMap.needsUpdate = true; dirty = 2; }
+
+  /* layar komputer: garis kode berjalan kalau ada yang bekerja */
+  const kode = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 64; const g = c.getContext('2d'); g.fillStyle = '#12324a'; g.fillRect(0, 0, 64, 64); for (let i = 0; i < 8; i++) { let x = 4 + (i % 3) * 5; for (let j = 0; j < 3; j++) { const w = 6 + (i * 7 + j * 11) % 14; g.fillStyle = ['#8fe3ff', '#ffd76a', '#ffffff', '#8ff0b4'][(i + j) % 4]; g.fillRect(x, 2 + i * 8, w, 4); x += w + 3; } } const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  const layarOn = new THREE.MeshBasicMaterial({ map: kode }), layarOff = new THREE.MeshBasicMaterial({ color: 0x35506a }), layarG = new THREE.PlaneGeometry(.86, .48);
+  const LAYAR = new Map(DESKS.map(L => { const m = new THREE.Mesh(layarG, layarOff); m.position.set(L.x, 1.33, L.z - .2); sc.add(m); return [L.x + ',' + L.z, m]; })), layar = (L, on) => { LAYAR.get(L.x + ',' + L.z).material = on ? layarOn : layarOff; };
+
+  /* ---------- karakter ---------- */
+  const lunak = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 2, 32, 32, 31); q.addColorStop(0, 'rgba(255,255,255,1)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const bayG = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-PI / 2), bayM = new THREE.MeshBasicMaterial({ map: lunak, color: 0x1d2a20, transparent: true, opacity: .38, depthWrite: false });
+  const bagian = fn => { const k = makeKit(THREE); fn(k); const m = new THREE.Mesh(k.geo('padat'), matV); return m; };
+  function rangka(b) {   // b: gambar badan, kaki, tangan + ukuran
+    const g = new THREE.Group(), m = new THREE.Group(), bay = new THREE.Mesh(bayG, bayM); bay.position.y = .13; g.add(bay, m); m.add(bagian(b.badan));
+    const sendi = (x, y, fn) => { const p = new THREE.Group(); p.position.set(x, y, 0); p.add(bagian(fn)); m.add(p); return p; };
+    const lL = sendi(-b.kx, b.ky, b.kaki), lR = sendi(b.kx, b.ky, b.kaki), aL = sendi(-b.tx, b.ty, b.tangan), aR = sendi(b.tx, b.ty, b.tangan);
+    const cup = bagian(k => k.cyl(.09, .07, .18, 0xffffff, 0, b.gy, -.1)), rok = bagian(k => k.box(.04, .04, .2, 0xffffff, 0, b.gy, -.16).box(.05, .05, .05, 0xff5a1f, 0, b.gy, -.28)); cup.visible = rok.visible = false; aR.add(cup, rok);
+    sc.add(g); return { g, m, lL, lR, aL, aR, cup, rok, bay, b, ph: Math.random() * 6, asap: null };
   }
+  const RAMBUT = [0x3b2a1e, 0x1a1a2e, 0x7a4b30, 0x222222, 0x5a3825], KULIT = [0xf2c9a0, 0xe0ac7e, 0xc98d5e, 0xf5d5b3];
+  const orang = (col, i, o = {}) => rangka({ kx: .14, ky: .72, tx: .37, ty: 1.3, gy: -.56, duduk: -.2, renang: -1.02, tinggi: 2.5,
+    badan: k => { const s = KULIT[i % 4], h = RAMBUT[i % 5]; k.box(.58, .7, .36, col, 0, 1.06, 0, { r: .1 }).box(.6, .12, .38, o.pants || 0x26324a, 0, .74, 0).box(.52, .5, .48, s, 0, 1.68, 0, { r: .12, ao: 0 }).box(.07, .1, .03, 0x1a1a1a, -.12, 1.68, -.245, { ao: 0 }).box(.07, .1, .03, 0x1a1a1a, .12, 1.68, -.245, { ao: 0 });
+      if (o.cap) k.box(.57, .2, .53, o.cap, 0, 1.94, .01, { r: .08, ao: 0 }).box(.5, .06, .26, o.cap, 0, 1.87, -.34, { ao: 0 }); else { k.box(.58, .2, .54, h, 0, 1.94, .02, { r: .09, ao: 0 }).box(.58, .36, .16, h, 0, 1.76, .23, { r: .06, ao: 0 }); if (i % 3 === 1) k.box(.5, .5, .14, h, 0, 1.46, .27, { ao: 0 }); if (i % 3 === 2) k.ball(.15, h, 0, 2.12, .1, { ao: 0 }); }
+      if (i % 4 === 0 && !o.cap) k.box(.18, .14, .03, 0x111111, -.13, 1.68, -.255, { ao: 0, r: 0 }).box(.18, .14, .03, 0x111111, .13, 1.68, -.255, { ao: 0, r: 0 }); k.box(.2, .2, .02, 0xffffff, 0, 1.18, -.19, { ao: 0, r: 0 }); },
+    kaki: k => k.box(.22, .62, .24, o.pants || 0x26324a, 0, -.3, 0).box(.24, .14, .36, o.shoes || 0xf4f1ea, 0, -.62, -.05), tangan: k => k.box(.17, .34, .2, col, 0, -.1, 0).box(.14, .3, .15, KULIT[i % 4], 0, -.38, 0).box(.16, .14, .16, KULIT[i % 4], 0, -.55, 0) });
+  /* karakter Claude: badan kotak warna terakota, mata dua garis, topi / syal beda warna supaya tiap thread gampang dibedakan */
+  const AKS = [0x2b8cff, 0xffca1f, 0x45b08f, 0xe8433a, 0x8a5cf0, 0xffffff, 0x1f2937, 0xff8fb1], TK = 0xd97757;
+  const klod = (i, bos) => rangka({ kx: .25, ky: .4, tx: .56, ty: .98, gy: -.36, duduk: .16, renang: -.5, tinggi: 1.95,
+    badan: k => { const c = AKS[i % 8]; k.box(1, .86, .66, TK, 0, .86, 0, { r: .13 }).box(.11, .24, .04, 0x1c1210, -.2, .98, -.335, { ao: 0 }).box(.11, .24, .04, 0x1c1210, .2, .98, -.335, { ao: 0 }); [-.34, .34].forEach(x => k.box(.13, .07, .03, 0xf2a88c, x, .8, -.335, { ao: 0, r: 0 }));
+      if (bos) k.box(.7, .1, .5, 0xffca1f, 0, 1.34, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, -.26, 1.46, 0, { ao: 0 }).box(.14, .3, .14, 0xffca1f, 0, 1.5, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, .26, 1.46, 0, { ao: 0 });
+      else if (i % 4 === 0) k.box(.86, .2, .6, c, 0, 1.36, 0, { r: .08, ao: 0 }).box(.7, .06, .3, c, 0, 1.3, -.42, { ao: 0 }); else if (i % 4 === 1) k.box(1.08, .16, .74, c, 0, .6, 0, { ao: 0 }).box(.18, .34, .1, c, .3, .44, -.36, { ao: 0 }); else if (i % 4 === 2) k.box(.14, .1, .14, 0x33363b, 0, 1.33, 0).box(1.02, .1, .14, 0x33363b, 0, 1.36, 0, { ao: 0 }).box(.14, .36, .34, c, -.55, 1.08, 0, { ao: 0 }).box(.14, .36, .34, c, .55, 1.08, 0, { ao: 0 }); else k.box(.06, .26, .06, 0x33363b, 0, 1.4, 0, { ao: 0 }).ball(.12, c, 0, 1.58, 0, { ao: 0 }); },
+    kaki: k => k.box(.24, .42, .3, 0xc4633f, 0, -.18, 0), tangan: k => k.box(.18, .44, .24, 0xc4633f, 0, -.16, 0) });
+  const diam = f => { f.lL.rotation.x = f.lR.rotation.x = f.aL.rotation.x = f.aR.rotation.x = f.aL.rotation.z = f.aR.rotation.z = 0; f.m.position.y = 0; f.m.rotation.set(0, 0, 0); f.bay.visible = true; };
   function pose(f, k, dt, t) {
-    if (k === 'walk') { f.ph += dt * 7; const s = Math.sin(f.ph) * .7; f.lL.rotation.x = s; f.lR.rotation.x = -s; f.aL.rotation.x = -s * .8; f.aR.rotation.x = f.cup.visible ? 1.1 : s * .8; f.m.position.y = Math.abs(Math.sin(f.ph)) * .04; }
-    else if (k === 'sit' || k === 'type') { f.m.position.y = -.3; f.lL.rotation.x = f.lR.rotation.x = 1.5; if (k === 'type') { f.aL.rotation.x = 1.15 + Math.sin(t * 9) * .1; f.aR.rotation.x = 1.15 + Math.cos(t * 8) * .1; } else { f.aL.rotation.x = .5; f.aR.rotation.x = f.cup.visible ? 1.2 : .5; } }
-    else { f.m.position.y = 0; f.lL.rotation.x = f.lR.rotation.x = 0; f.aL.rotation.x = 0; f.aR.rotation.x = f.cup.visible ? 1.2 : 0; }
+    diam(f); const s = f.ph, pegang = f.cup.visible || f.rok.visible;
+    if (k === 'walk') { f.ph += dt * 8; const w = Math.sin(f.ph) * .75; f.lL.rotation.x = w; f.lR.rotation.x = -w; f.aL.rotation.x = -w * .8; f.aR.rotation.x = pegang ? 1.1 : w * .8; f.m.position.y = Math.abs(Math.sin(f.ph)) * .08; f.m.rotation.z = Math.sin(f.ph) * .05; return; }
+    if (k === 'sit' || k === 'type') { f.m.position.y = f.b.duduk; f.lL.rotation.x = f.lR.rotation.x = 1.5; if (k === 'type') { f.aL.rotation.x = 1.2 + Math.sin(t * 13 + s) * .16; f.aR.rotation.x = 1.2 + Math.cos(t * 12 + s) * .16; f.m.rotation.y = Math.sin(t * .8 + s) * .07; f.m.position.y += Math.abs(Math.sin(t * 6.5 + s)) * .015; } else { f.aL.rotation.x = .5; f.aR.rotation.x = pegang ? 1.3 + Math.max(0, Math.sin(t * .9 + s)) * .9 : .5; f.m.rotation.y = Math.sin(t * .5 + s) * .16; } }
+    else if (k === 'swim') { f.m.position.y = f.b.renang + Math.sin(t * 2 + s) * .06; f.aL.rotation.x = 1.6 + Math.sin(t * 3 + s) * .8; f.aR.rotation.x = 1.6 - Math.sin(t * 3 + s) * .8; f.bay.visible = false; }
+    else if (k === 'bola') { const w = Math.max(0, Math.sin(t * 2.2 + (f.g.position.x > 67 ? PI : 0))); f.lR.rotation.x = w * 1.2; f.aL.rotation.x = w * .7; f.m.position.y = w * .05; }
+    else if (k === 'lambai') { f.aR.rotation.x = 0; f.aR.rotation.z = 2.5 + Math.sin(t * 7 + s) * .35; f.m.position.y = Math.abs(Math.sin(t * 2.6 + s)) * .1; }
+    else { f.aR.rotation.x = pegang ? 1.2 + Math.max(0, Math.sin(t * .9 + s)) * 1 : 0; f.m.rotation.y = Math.sin(t * .6 + s) * .22; f.m.position.y = Math.sin(t * 1.8 + s) * .012; }
+    if (f.rok.visible) asap(f, t); else if (f.asap) f.asap.visible = false;
   }
+  const asapM = new THREE.SpriteMaterial({ map: lunak, color: 0xf4f4f4, transparent: true, opacity: .5, depthWrite: false });
+  function asap(f, t) { if (!f.asap) { f.asap = new THREE.Group(); for (let i = 0; i < 4; i++) f.asap.add(new THREE.Sprite(asapM.clone())); f.g.add(f.asap); } f.asap.visible = true; f.asap.children.forEach((s, i) => { const q = (t * .35 + i / 4 + f.ph) % 1; s.position.set(.3 + Math.sin(q * 5 + i) * .12, 1.5 + q * 1.5, -.4); s.scale.setScalar(.18 + q * .55); s.material.opacity = .5 * (1 - q); }); }
+  const turn = (f, to, dt) => { let d = to - f.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); f.g.rotation.y += d * Math.min(1, dt * 9); };
+  const buang = f => { sc.remove(f.g); f.g.traverse(o => { if (o.isMesh && o.geometry !== bayG) o.geometry.dispose(); }); };
+  /* maju sepanjang jalur; true kalau sudah sampai */
+  function jalan(a, f, v, dt, t) { const p = f.g.position, w = a.path[a.pi]; if (!w) return true; const dx = w[0] - p.x, dz = w[1] - p.z, d = Math.hypot(dx, dz), s = v * dt; if (d <= s + .02) { p.x = w[0]; p.z = w[1]; a.pi++; } else { p.x += dx / d * s; p.z += dz / d * s; turn(f, Math.atan2(-dx, -dz), dt); } pose(f, 'walk', dt, t); return a.pi >= a.path.length; }
 
-  /* meja + agen kantor (posisi sama dengan kantor 3D) */
-  const COL = { MANAGER: 0x2b2f3a, COMMERCE: 0xe8643f, LOGISTIK: 0xf0b72a, CREATIVE: 0xa05fc4, 'KONTEN IG': 0xf06fb0, DEVELOPER: 0x5b9cff, QA: 0x2bb89a, SECURITY: 0x5a7088, KEUANGAN: 0x2bb86a, PEMASARAN: 0xf5a623 };
-  const DSK = AGENTS.map(L => [L.role, COL[L.role], L.x, L.z, L.w, L]);
-  const AG = DSK.map(([role, col, x, z, w, L], i) => {
-    box(w, .08, 1.1, 0xfbf0c9, x, .78, z); [[-1, -.45], [1, -.45], [-1, .45], [1, .45]].forEach(([a, b]) => box(.08, .74, .08, 0xcdbf8f, x + a * (w / 2 - .1), .37, z + b));
-    box(.12, .3, .12, 0x24304a, x, .97, z - .2); box(.85, .5, .06, 0x24304a, x, 1.3, z - .2); const face = box(.74, .39, .02, 0x3a5a7a, x, 1.3, z - .16); box(.55, .06, .25, 0xf5f5f5, x + .35, .83, z + .15);
-    box(.7, .08, .7, 0x1d3a8a, x, .42, z + .87); box(.7, .75, .08, 0x1d3a8a, x, .85, z + 1.25);
-    const fig = figure(col, i, {}); fig.g.position.set(L.seat[0], 0, L.seat[1]); fig.g.rotation.y = 0;
-    return { role, x, z, seat: L.seat, L, face, fig, mode: 'desk', path: [], pi: 0, spot: null, idleT: 0, wait: 4 + (i * 1.7) % 5, dwell: 0, w: false, task: '', say: '' };
-  });
-  const KS = { role: 'KASIR', fig: figure(0x0a0a0a, 3, { cap: 0x0a0a0a, pants: 0x1a1a1a }), px: 5, pz: 2.75, ry: Math.PI, walk: false, note: '', w: false };
-  const SB = { role: 'STOK-BOT', fig: figure(0x2f6bff, 1, { cap: 0x2f6bff, shoes: 0xe8ff3a, pants: 0x1a1a1a }), px: -2.6, pz: 3.8, ry: 0, walk: false, note: '', w: false };
-  [KS, SB].forEach(q => q.fig.g.position.set(q.px, 0, q.pz));
-
-  /* tempat santai: jalur dari kursi lewat pintu ruangan + koridor (jalur keluar ada di layout.js) */
-  const SPOTS = LEISURE.map(q => ({ ...q }));
-  const onBreak = () => AG.filter(a => a.mode !== 'desk').length;
-  const turn = (f, to, dt) => { let d = to - f.g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); f.g.rotation.y += d * Math.min(1, dt * 10); };
-  function leave(a, s) { const nodes = joinPath(a.L.exit, BREAK_EXIT[s.via]), wp = s.wp || []; a.path = [a.seat, ...nodes, ...wp, [s.x, s.z]]; a.back = [[s.x, s.z], ...wp.slice().reverse(), ...nodes.slice().reverse(), a.seat]; a.pi = 1; a.spot = s; s.busy = true; a.mode = 'toBreak'; a.say = '→ ' + BREAK_NAME[s.via]; }
+  /* ---------- MODE BIASA: karyawan AI toko ---------- */
+  const gBiasa = new THREE.Group(), gClaude = new THREE.Group(); sc.add(gBiasa, gClaude); gClaude.visible = false;
+  const COL = { MANAGER: 0x2b2f3a, COMMERCE: 0xe8643f, LOGISTIK: 0xf0b72a, CREATIVE: 0xa05fc4, 'KONTEN IG': 0xf06fb0, DEVELOPER: 0x5b9cff, QA: 0x2bb89a, SECURITY: 0x5a7088, KEUANGAN: 0x2bb86a, PEMASARAN: 0xf5a623 }, COL2 = [0x3aa6a0, 0xc2571a, 0x6c5ce7, 0x7f8c2d];
+  let nAg = 0; const karyawan = (role, L) => { const i = nAg++, fig = orang(COL[role] || COL2[i % 4], i); gBiasa.add(fig.g); fig.g.position.set(L.seat[0], 0, L.seat[1]); return { role, name: role, seat: L.seat, L, fig, mode: 'desk', path: [], pi: 0, spot: null, idleT: 0, wait: 1.5 + (i * 1.7) % 5, dwell: 0, w: false, task: '', say: '' }; };
+  const AG = AGENTS.map(L => karyawan(L.role, L));
+  const walker = (role, col, i, o, x, z) => { const fig = orang(col, i, o); gBiasa.add(fig.g); fig.g.position.set(x, 0, z); return { role, name: role, fig, px: x, pz: z, ry: PI, say: '', w: false }; };
+  const KS = walker('KASIR', 0x1a1a1a, 3, { cap: 0x1a1a1a, pants: 0x2a2a2a }, 5, 2.75), SB = walker('STOK-BOT', 0x2f6bff, 1, { cap: 0x2f6bff, shoes: 0xe8ff3a, pants: 0x1a1a1a }, -2.6, 3.8);
+  const SPOTS = LEISURE.map(q => ({ ...q })), onBreak = () => AG.filter(a => a.mode !== 'desk' && a.mode !== 'visit').length;
+  const bawa = (f, s) => { f.cup.visible = !!(s && s.cup); f.rok.visible = !!(s && s.rokok); };
+  /* jalur keluar tempat santai: dari titiknya sampai jalan utama */
+  const exSpot = s => [[s.x, s.z], ...(s.wp || []).slice().reverse(), BREAK_EXIT[s.via][0]];
+  /* daftar karyawan mengikuti office.js (yang mengikuti Worker): peran baru muncul di meja cadangan, peran yang dihapus pulang */
+  function roster(list) { for (const q of list) if (q.L && !AG.some(a => a.role === q.role)) AG.push(karyawan(q.role, q.L)); for (let i = AG.length - 1; i >= 0; i--) if (!list.some(q => q.role === AG[i].role)) { const a = AG[i]; if (a.spot) a.spot.busy = false; layar(a.L, false); buang(a.fig); gBiasa.remove(a.fig.g); AG.splice(i, 1); hapusLabel(a); } }
   function stepAgent(a, dt, t) {
     const f = a.fig, p = f.g.position;
     if (a.away) {                                   // lagi jalan lapor ke ruangan lain (posisi dari office.js)
-      if (a.mode !== 'visit') { if (a.spot) a.spot.busy = false; a.spot = null; a.mode = 'visit'; f.cup.visible = false; }
+      if (a.mode !== 'visit') { if (a.spot) a.spot.busy = false; a.spot = null; a.mode = 'visit'; bawa(f); }
       const q = a.vs, dx = q.x - p.x, dz = q.z - p.z; if (Math.hypot(dx, dz) > .003 && q.mv) turn(f, Math.atan2(-dx, -dz), dt); else if (q.talk && q.to) turn(f, Math.atan2(-(q.to.x - p.x), -(q.to.z - p.z)), dt);
-      p.set(q.x, 0, q.z); a.face.material = mt(0x3a5a7a); a.say = q.note; pose(f, q.mv ? 'walk' : 'stand', dt, t); return; }
-    if (a.mode === 'visit') { a.mode = 'desk'; a.idleT = 0; a.wait = 4 + Math.random() * 5; p.set(a.seat[0], 0, a.seat[1]); turn(f, 0, dt); }
+      p.set(q.x, 0, q.z); layar(a.L, false); a.say = q.note; pose(f, q.mv ? 'walk' : 'stand', dt, t); return; }
+    if (a.mode === 'visit') { a.mode = 'desk'; a.idleT = 0; a.wait = 4 + Math.random() * 5; }
     if (a.mode === 'desk') {
-      a.face.material = mt(a.w ? 0x8fd6ff : 0x3a5a7a); p.set(a.seat[0], 0, a.seat[1]); turn(f, 0, dt); f.cup.visible = false; pose(f, a.w ? 'type' : 'sit', dt, t); a.say = (a.w || a.live) ? a.task : '';
-      if (!a.w) { a.idleT += dt; if (a.idleT > a.wait && onBreak() < 4) { const free = SPOTS.filter(s => !s.busy); if (free.length) { leave(a, free[Math.random() * free.length | 0]); a.idleT = 0; } } } else a.idleT = 0; return; }
-    a.face.material = mt(0x3a5a7a);
-    if (a.mode === 'toBreak' || a.mode === 'toDesk') {
-      const w = a.path[a.pi]; if (!w) return; const dx = w[0] - p.x, dz = w[1] - p.z, d = Math.hypot(dx, dz), v = 1.7 * dt; f.cup.visible = false;
-      if (d < .08) { a.pi++; if (a.pi >= a.path.length) { if (a.mode === 'toBreak') { a.mode = 'break'; a.dwell = 9 + Math.random() * 8; a.dmax = a.dwell; a.say = a.spot.say; f.cup.visible = !!a.spot.cup; } else { a.mode = 'desk'; a.spot = null; a.idleT = 0; a.wait = 4 + Math.random() * 5; } } }
-      else { p.x += dx / d * v; p.z += dz / d * v; turn(f, Math.atan2(-dx, -dz), dt); pose(f, 'walk', dt, t); } return; }
-    if (a.mode === 'break') { turn(f, a.spot.ry, dt); f.cup.visible = !!a.spot.cup; p.set(a.spot.x, 0, a.spot.z); pose(f, a.spot.pose === 'sit' ? 'sit' : 'stand', dt, t); a.dwell -= dt;
-      if (a.dwell <= 0 || (a.w && a.dmax - a.dwell > 4)) { a.spot.busy = false; a.path = a.back; a.pi = 1; a.mode = 'toDesk'; a.say = '→ meja kerja'; f.cup.visible = false; } }
+      layar(a.L, a.w); p.set(a.seat[0], 0, a.seat[1]); turn(f, 0, dt); bawa(f); pose(f, a.w ? 'type' : 'sit', dt, t); a.say = (a.w || a.live) ? a.task : '';
+      if (a.w) a.idleT = 0; else { a.idleT += dt; if (a.idleT > a.wait && onBreak() < Math.ceil(AG.length * .6)) { const free = SPOTS.filter(s => !s.busy); if (free.length) { const s = free[Math.random() * free.length | 0]; a.path = joinPath([a.seat, ...a.L.exit], exSpot(s)); a.back = a.path.slice().reverse(); a.pi = 1; a.spot = s; s.busy = true; a.mode = 'toBreak'; a.say = 'ke ' + BREAK_NAME[s.via]; a.idleT = 0; } } } return; }
+    layar(a.L, false);
+    if (a.mode === 'toBreak' || a.mode === 'toDesk') { bawa(f); if (jalan(a, f, 2.3, dt, t)) { if (a.mode === 'toBreak') { a.mode = 'break'; a.dwell = a.dmax = 14 + Math.random() * 14; a.say = a.spot.say; bawa(f, a.spot); } else { a.mode = 'desk'; a.spot = null; a.idleT = 0; a.wait = 4 + Math.random() * 6; } } return; }
+    if (a.mode === 'break') { turn(f, a.spot.ry, dt); pose(f, a.spot.pose, dt, t); a.dwell -= dt; if (a.dwell <= 0 || (a.w && a.dmax - a.dwell > 4)) { a.spot.busy = false; a.path = a.back; a.pi = 1; a.mode = 'toDesk'; a.say = 'balik kerja'; bawa(f); } }
   }
-  function stepWalker(q, S, dt, t) {
-    const f = q.fig, p = f.g.position, dx = S.x - q.px, dz = S.z - q.pz; q.w = !!S.w; q.note = S.note || '';
-    if (Math.hypot(dx, dz) > .003) q.ry = Math.atan2(-dx, -dz); else if (q.role === 'KASIR') q.ry = S.st === 'talk' ? Math.PI / 2 : Math.PI;
-    q.px = S.x; q.pz = S.z; p.set(S.x, 0, S.z); turn(f, q.ry, dt); pose(f, S.mv ? 'walk' : 'stand', dt, t);
+  function stepWalker(q, S, dt, t) { const f = q.fig, dx = S.x - q.px, dz = S.z - q.pz; q.w = !!S.w; q.say = S.note || ''; if (Math.hypot(dx, dz) > .003) q.ry = Math.atan2(-dx, -dz); else if (q.role === 'KASIR') q.ry = S.st === 'talk' ? PI / 2 : PI; q.px = S.x; q.pz = S.z; f.g.position.set(S.x, 0, S.z); turn(f, q.ry, dt); pose(f, S.mv ? 'walk' : 'stand', dt, t); }
+
+  /* ---------- MODE CLAUDE: satu karakter per thread ---------- */
+  const ST = { working: ['kerja', 'Sedang kerja', '#22b866'], blocked: ['tunggu', 'Nunggu kamu', '#ff8a1f'], review_ready: ['tunggu', 'Siap kamu cek', '#ff8a1f'], done: ['santai', 'Selesai', '#5b9cff'], failed: ['santai', 'Gagal', '#e8433a'], stopped: ['santai', 'Berhenti', '#8a8a8a'] };
+  const dekat = (x, z) => ['PN', 'PS', 'PW', 'PE'].map(n => NODES[n]).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0], PLZ = [37, 1.6];
+  const TEMPAT = {
+    kerja: DESKS.slice(1).map(L => ({ x: L.seat[0], z: L.seat[1], ry: 0, pose: 'type', L, ex: [L.seat, ...L.exit] })),
+    tunggu: Array.from({ length: 14 }, (_, i) => { const a = i * 2.6928 + (i < 7 ? .4 : .85), R = i < 7 ? 3 : 4.6, x = PLZ[0] + Math.cos(a) * R * 1.25, z = PLZ[1] + Math.sin(a) * R * .95; return { x, z, ry: Math.atan2(-Math.cos(a), -Math.sin(a)), pose: 'lambai', ex: [[x, z], dekat(x, z)] }; }),
+    santai: LEISURE.filter(q => !q.rokok).map(q => ({ ...q, ex: exSpot(q) })),
+  };
+  let CL = [], cData = null, cErr = '', cT = 0, bos = null;
+  const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
+  function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
+  function terima(d) {   // data dari Worker: { diperbarui, proyek, threads: [{ id, judul, state, aktif }] }
+    cData = d; const l = (d.threads || []).slice(0, 24); CL.filter(c => !l.some(q => q.id === c.id)).forEach(c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); }); CL = CL.filter(c => l.some(q => q.id === c.id));
+    for (const q of l) { let c = CL.find(z => z.id === q.id), baru = !c; if (!c) { const n = [...q.id].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: q.id, fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
+      const [jenis, teks, warna] = ST[q.state] || ST.stopped, ganti = c.jenis !== jenis; Object.assign(c, { name: q.judul, jenis, status: teks, warna, aktif: q.aktif, say: teks }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
+    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan ke thread' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
+    segarkan(); dirty = 3;
+  }
+  async function tarik() { if (!getClaude) return; try { terima(await getClaude()); cErr = ''; } catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); } }
+  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0, h = (Date.now() - u) / 36e5; el.textContent = !u ? (cErr ? 'Status belum tersambung: ' + cErr : 'Status belum tersambung') : h > 20 ? 'Status per ' + new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' + jam(u) : 'Status per ' + jam(u) + (cErr ? ' (gagal memuat yang baru)' : ''); }
+  function stepClaude(dt, t) {
+    const jln = CL.filter(c => c.path).length;
+    CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.4, dt, t)) { c.path = null; bawa(f, s); } return; }
+      turn(f, s.ry, dt); pose(f, s.pose, dt, t); if (s.L) layar(s.L, true); if (c.jenis === 'santai') { c.dwell -= dt; if (c.dwell < 0) { const n = jln < 3 && kosong('santai'); if (n) tempati(c, n); else c.dwell = 8; } } });
+    if (bos) { turn(bos.fig, 0, dt); pose(bos.fig, CL.some(c => c.jenis === 'kerja') ? 'type' : 'sit', dt, t); layar(bos.L, CL.some(c => c.jenis === 'kerja')); }
   }
 
-  /* label + kartu statistik */
-  const ENT = [...AG, KS, SB], pills = ENT.map(e => { const p = document.createElement('div'); p.className = 'tv-pill' + (e.role === 'MANAGER' ? ' mgr' : ''); const b = document.createElement('div'); b.className = 'tv-bub'; labs.append(b, p); if (e.role === 'MANAGER') p.onclick = () => openRep(false); return { p, b }; });
-  const fmt = n => Number(n || 0).toLocaleString('id-ID'); let S = null, stT = 0;
+  /* ---------- benda bergerak: bola futsal, ikan koi, air mancur, api ---------- */
+  const lap = LEISURE.filter(q => q.pose === 'bola'), bola = bagian(k => k.ball(.2, 0xffffff, 0, 0, 0).ball(.205, 0x1a1a1a, 0, 0, 0, { sx: .55, sy: .55 })); bola.position.set(67, .28, 12.8); sc.add(bola);
+  const KOI = [52.6 + 12, -2.6], ikan = [0xff7a2b, 0xffffff, 0xffb03a, 0xff5a2b].map(c => { const m = bagian(k => k.ball(.14, c, 0, 0, 0, { sx: .55, sy: .4, sz: 1.5 }).box(.16, .03, .14, c, 0, 0, .24)); sc.add(m); return m; });
+  const NT = 70, tetes = new Float32Array(NT * 3), tG = new THREE.BufferGeometry(); tG.setAttribute('position', new THREE.BufferAttribute(tetes, 3)); const tP = new THREE.Points(tG, new THREE.PointsMaterial({ map: lunak, color: 0xffffff, size: .34, transparent: true, opacity: .9, depthWrite: false })); tP.frustumCulled = false; sc.add(tP);
+  const pijar = new THREE.Sprite(new THREE.SpriteMaterial({ map: lunak, color: 0xffa040, transparent: true, opacity: .6, depthWrite: false, blending: THREE.AdditiveBlending })); pijar.position.set(64.9 + 12, .7, 12.4); sc.add(pijar);
+  function hiasan(t) {
+    wT.offset.set(t * .025, t * .016); laut.map.offset.set(t * .012, t * .007); kode.offset.y = -Math.floor(t * 4) / 8;
+    const main = lap.filter(l => (claude ? CL.some(c => !c.path && c.s && c.s.x === l.x && c.s.z === l.z) : AG.some(a => a.mode === 'break' && a.spot.x === l.x && a.spot.z === l.z)));
+    if (main.length === 2) { const q = .5 - .5 * Math.cos(t * 2.2), [A, B] = lap; bola.position.set(A.x + .6 + (B.x - A.x - 1.2) * q, .28 + Math.abs(Math.sin(t * 2.2)) * .5, A.z + (B.z - A.z) * q); bola.rotation.z = -t * 6; } else if (main.length) { bola.position.set(main[0].x - Math.sin(main[0].ry) * .7, .3 + Math.abs(Math.sin(t * 4)) * .7, main[0].z); }
+    ikan.forEach((m, i) => { const a = t * (.35 + i * .06) + i * 1.7, R = .7 + (i % 3) * .3; m.position.set(KOI[0] + Math.cos(a) * R, .26, KOI[1] + Math.sin(a) * R); m.rotation.y = -a + PI + Math.sin(t * 5 + i) * .15; });
+    for (let i = 0; i < NT; i++) { const a = i * 2.4, q = (t * .75 + i / NT * 3.7) % 1, up = i % 3 === 0, R = up ? q * .55 : .75 + q * .55, y = up ? 1.9 + 1.5 * q * (1 - q) * 2.2 - q * .6 : 1.3 - q * q * .85; tetes[i * 3] = PLZ[0] + Math.cos(a) * R; tetes[i * 3 + 1] = y; tetes[i * 3 + 2] = PLZ[1] + Math.sin(a) * R; } tG.attributes.position.needsUpdate = true;
+    pijar.scale.setScalar(2.6 + Math.sin(t * 11) * .25 + Math.sin(t * 7.3) * .2);
+  }
+
+  /* ---------- label: satu kapsul per karakter, tidak saling menumpuk. Yang tidak muat jadi titik kecil. ---------- */
+  const LB = new Map(), hapusLabel = e => { const l = LB.get(e); if (l) { l.el.remove(); l.dot.remove(); LB.delete(e); } if (sel === e) tutupInfo(); };
+  const ambilLabel = e => { let l = LB.get(e); if (!l) { const el = document.createElement('div'), dot = document.createElement('i'); el.className = 'tv-pill'; dot.className = 'tv-dot'; el.innerHTML = '<b><i></i><span></span></b><small></small>'; labs.append(dot, el); l = { el, dot, nm: el.querySelector('span'), sb: el.querySelector('small'), dt: el.querySelector('i'), key: '', oy: 0, tampil: false }; LB.set(e, l); } return l; };
+  const potong = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+  let sel = null; const v3 = new THREE.Vector3(), OY = [0, -24, -48, 26, -72, -96];
+  function gambarLabel(w, h, t) {
+    const L = claude ? [...(bos ? [bos] : []), ...CL.filter(c => c.s)] : [...AG, KS, SB], sempit = w < 620, maxOpen = sempit ? 3 : 7, atas = sempit ? 132 : 92, kotak = [];
+    const bicara = L.filter(e => e.say && e.jenis !== 'bos'), putar = Math.floor(t / 4.5) * maxOpen % Math.max(1, bicara.length), buka = new Set(bicara.length <= maxOpen ? bicara : Array.from({ length: maxOpen }, (_, i) => bicara[(putar + i) % bicara.length])); if (sel) buka.add(sel);
+    LB.forEach((l, e) => { if (!L.includes(e)) { l.el.style.display = l.dot.style.display = 'none'; l.tampil = false; } });
+    const urut = L.map(e => { const l = ambilLabel(e), g = e.fig.g.position; v3.set(g.x, e.fig.b.tinggi * e.fig.g.scale.y, g.z).project(cam); const x = (v3.x * .5 + .5) * w, y = (-v3.y * .5 + .5) * h; return { e, l, x, y, ada: v3.z < 1 && x > -10 && x < w + 10 && y > atas - 20 && y < h + 10, p: (e === sel ? 100 : 0) + (e.role === 'MANAGER' || e.jenis === 'bos' ? 40 : 0) + (buka.has(e) ? 20 : 0) + (e.w || e.jenis === 'tunggu' ? 10 : 0) + (e.jenis === 'kerja' ? 30 : 0) + (l.tampil ? 5 : 0) }; }).sort((a, b) => b.p - a.p);
+    urut.forEach(({ e, l, x, y, ada }) => {
+      const on = claude ? 0 : (e.mode && e.mode !== 'desk' ? false : e.w), warna = claude ? e.warna : on ? '#22b866' : e.mode === 'break' ? '#ffb020' : '#a3a096', op = buka.has(e), nama = potong(e.name, sempit ? 17 : 30), sub = op ? potong(e.role === 'MANAGER' && S && S.mgrNote && e.mode === 'desk' ? S.mgrNote : e.say || '', 34) : '', key = nama + '|' + sub + '|' + warna + '|' + (e === sel);
+      if (l.key !== key) { l.key = key; l.nm.textContent = nama; l.sb.textContent = sub; l.sb.style.display = sub ? '' : 'none'; l.dt.style.background = l.dot.style.background = warna; l.el.className = 'tv-pill' + (e.role === 'MANAGER' || e.jenis === 'bos' ? ' mgr' : '') + (e === sel ? ' sel' : ''); l.el.style.display = ''; l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
+      let ok = null; if (ada) for (const oy of [l.toy ?? 0, ...OY]) { const x1 = clamp(x - l.w / 2, 6, Math.max(6, w - l.w - 6)), y2 = y + oy, q = [x1 - 3, y2 - l.h - 2, x1 + l.w + 3, y2 + 2]; if (q[1] < atas || y2 > h - 40) continue; if (!kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) { ok = [x1, oy]; kotak.push(q); l.toy = oy; break; } }
+      if (!ok) l.toy = 0; l.tampil = !!ok; l.el.style.display = ok ? '' : 'none'; l.dot.style.display = ada && !ok ? '' : 'none'; l.px = x; l.py = y;
+      if (ok) { l.oy += (ok[1] - l.oy) * (anim || !claude ? .2 : 1); l.el.style.transform = `translate(${ok[0].toFixed(1)}px,${(y + l.oy - l.h).toFixed(1)}px)`; l.rect = [ok[0], y + l.oy - l.h, ok[0] + l.w, y + l.oy]; } else { l.rect = null; l.dot.style.transform = `translate(${(x - 5).toFixed(1)}px,${(y - 5).toFixed(1)}px)`; }
+    });
+  }
+
+  /* ---------- kartu info + laporan manager ---------- */
   function openRep(ai) { repEl.hidden = false; repPre.textContent = 'Menyusun laporan…'; report && report(ai).then(t => { repPre.textContent = t; }).catch(e => { repPre.textContent = 'Gagal: ' + e.message; }); }
   repEl.querySelector('[data-x]').onclick = () => { repEl.hidden = true; }; repEl.querySelector('[data-ai]').onclick = () => openRep(true);
+  const tutupInfo = () => { sel = null; info.hidden = true; dirty = 2; };
+  $('.tv-ix').onclick = tutupInfo;
+  function bukaInfo(e) {
+    sel = e; $('.tv-hint').classList.add('off'); const [nm, st, ds, bt] = [info.querySelector('b'), info.querySelector('em'), info.querySelector('p'), info.querySelector('.tv-ib')]; bt.textContent = ''; nm.textContent = e.name;
+    if (claude) { st.textContent = e.status; st.style.background = e.warna; ds.textContent = e.jenis === 'bos' ? 'Koordinator menerima permintaanmu di chat proyek lalu membuka thread untuk tiap pekerjaan.' : e.aktif ? 'Aktivitas terakhir ' + new Date(e.aktif).toLocaleDateString('id-ID', { day: 'numeric', month: 'long' }) + ', ' + jam(e.aktif) + '.' : '';
+      const url = cData && cData.proyek; if (url && /^https:\/\/claude\.ai\//.test(url)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = e.jenis === 'bos' ? url : url + '?thread=' + encodeURIComponent(e.id); a.textContent = e.jenis === 'bos' ? 'Buka chat proyek' : 'Buka thread'; bt.append(a); } }
+    else { st.textContent = e.w && (!e.mode || e.mode === 'desk') ? 'Kerja' : e.mode === 'break' ? 'Istirahat' : 'Santai'; st.style.background = e.w ? '#22b866' : '#ffb020'; ds.textContent = e.say || e.task || 'Belum ada tugas.'; if (e.role === 'MANAGER') { const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Lihat laporan'; b.onclick = () => openRep(false); bt.append(b); } }
+    info.hidden = false; const p = e.fig.g.position; O.tx = p.x; O.tz = p.z; O.rad = Math.min(O.rad, W < 620 ? 46 : 40); dirty = 2;
+  }
+  let S = null, stT = 0;
   function pull() {
-    S = getState && getState(); if (!S) return; S.agents.forEach(q => { const a = AG.find(z => z.role === q.role); if (a) { a.w = !!q.w; a.task = q.task || ''; a.live = !!q.live; } });
-    const act = S.agents.filter(q => q.w).length + S.walkers.filter(q => q.w).length, brk = AG.filter(a => a.mode === 'break').length;
-    cards.innerHTML = [['Agen aktif', act + '/11'], ['Istirahat', brk], ['Token', fmt(S.tok)], ['Biaya hari ini', 'Rp 0']].map(([k, v]) => `<div class="tv-card"><small>${k}</small><b>${v}</b></div>`).join('');
-    ENT.forEach((e, i) => { const on = e.role === 'KASIR' || e.role === 'STOK-BOT' ? e.w : (e.mode === 'desk' ? e.w : false), br = e.mode === 'break'; pills[i].p.innerHTML = `<i style="background:${on ? '#3ddc84' : br ? '#f0b72a' : '#777'}"></i>${e.role}`; });
+    S = getState && getState(); if (!S) return; roster(S.agents); S.agents.forEach(q => { const a = AG.find(z => z.role === q.role); if (a) { a.w = !!q.w; a.task = q.task || ''; a.live = !!q.live; } });
+    const act = S.agents.filter(q => q.w).length + S.walkers.filter(q => q.w).length, brk = AG.filter(a => a.mode === 'break').length, html = [['Agen aktif', act + '/' + (AG.length + 2)], ['Istirahat', brk], ['Token', Number(S.tok || 0).toLocaleString('id-ID')], ['Biaya hari ini', 'Rp 0']].map(([k, v]) => `<div class="tv-card"><small>${k}</small><b>${v}</b></div>`).join('');
+    if (cards.innerHTML !== html) cards.innerHTML = html;
   }
 
-  /* kamera orbit */
-  const O = { th: .55, ph: .95, rad: 78, tx: 27, ty: 0, tz: 0 }, ptr = new Map(); let pd = 0, pm = null;
-  const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), K = () => cam.aspect < 1 ? 1.4 : 1;
-  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pd = 0; pm = null; });
-  const up = e => { ptr.delete(e.pointerId); pd = 0; pm = null; }; cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  /* ---------- kamera orbit: O = tujuan, C = posisi sekarang (bergerak halus) ---------- */
+  const O = { th: 0, ph: .8, rad: 90, tx: 36, tz: 1 }, C = { ...O }, ptr = new Map(); let pd = 0, pm = null, tap = null, dirty = 3, W = 0, H = 0, t = 0, disentuh = false;
+  const letak = o => { const sp = Math.sin(o.ph), cp = Math.cos(o.ph); cam.position.set(o.tx + Math.sin(o.th) * sp * o.rad, cp * o.rad, o.tz + Math.cos(o.th) * sp * o.rad); cam.lookAt(o.tx, 0, o.tz); cam.updateMatrixWorld(); };
+  /* sudut awal: layar tegak = kamera dari arah toko (jalan desa naik ke villa), layar lebar = dari selatan. Jarak dihitung supaya semuanya pas di layar. */
+  function pas(lompat) {
+    const tegak = W < H, B = [[-9, -7], [-9, 8], [VX1, OZ1], [VX1, OZ2], [OFFICE_X2 + 1, OZ1], [OFFICE_X2 + 1, OZ2]], up = (tegak ? 128 : 84) / H * 2, dn = (tegak ? 46 : 34) / H * 2, o = { th: tegak ? -PI / 2 + .16 : .3, ph: tegak ? .74 : .86, rad: 100, tx: 36, tz: 1 };
+    for (let i = 0; i < 26; i++) { letak(o); let x1 = 9, x2 = -9, y1 = 9, y2 = -9; B.forEach(([x, z]) => [0, 2.5].forEach(y => { v3.set(x, y, z).project(cam); x1 = Math.min(x1, v3.x); x2 = Math.max(x2, v3.x); y1 = Math.min(y1, v3.y); y2 = Math.max(y2, v3.y); }));
+      const sk = Math.max((x2 - x1) / 1.93, (y2 - y1) / (2 - up - dn)); o.rad = clamp(o.rad * (1 + (sk - 1) * .8), 20, 330); const f = o.rad * Math.tan(cam.fov * PI / 360), gx = (x1 + x2) / 2 * f * cam.aspect, gy = ((y1 + y2) / 2 - (dn - up) / 2) * f / Math.cos(o.ph); o.tx += (Math.cos(o.th) * gx - Math.sin(o.th) * gy) * .7; o.tz += (-Math.sin(o.th) * gx - Math.cos(o.th) * gy) * .7; }
+    Object.assign(O, o); if (lompat) Object.assign(C, o); dirty = 3;
+  }
+  $('.tv-fit').onclick = () => { tutupInfo(); pas(false); };
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); pd = 0; pm = null; tap = ptr.size === 1 ? [e.clientX, e.clientY, performance.now()] : null; });
+  const up = e => { ptr.delete(e.pointerId); pd = 0; pm = null; }; cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerup', e => { up(e); if (!tap || performance.now() - tap[2] > 350) return; const b = cv.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top; let best = null, bd = 34; LB.forEach((l, q) => { if (l.el.style.display === 'none' && l.dot.style.display === 'none') return; const di = l.rect && x > l.rect[0] - 4 && x < l.rect[2] + 4 && y > l.rect[1] - 4 && y < l.rect[3] + 4 ? 0 : Math.hypot(x - l.px, y - l.py - 12); if (di < bd) { bd = di; best = q; } }); best ? bukaInfo(best) : tutupInfo(); });
   cv.addEventListener('pointermove', e => {
-    const o = ptr.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY];
-    if (ptr.size === 1) { O.th -= (n[0] - o[0]) * .007; O.ph = clamp(O.ph - (n[1] - o[1]) * .005, .35, 1.35); ptr.set(e.pointerId, n); return; }
+    const o = ptr.get(e.pointerId); if (!o) return; const n = [e.clientX, e.clientY]; if (tap && Math.hypot(n[0] - tap[0], n[1] - tap[1]) > 9) tap = null; if (!tap && !disentuh) { disentuh = true; $('.tv-hint').classList.add('off'); } dirty = 2;
+    if (ptr.size === 1) { if (tap) return; O.th -= (n[0] - o[0]) * .007; O.ph = clamp(O.ph - (n[1] - o[1]) * .005, .2, 1.3); ptr.set(e.pointerId, n); return; }
     ptr.set(e.pointerId, n); const [a, b] = [...ptr.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-    if (pd) { O.rad = clamp(O.rad * pd / d, 8, 130); const s = O.rad * K() * .0016, dx = mid[0] - pm[0], dy = mid[1] - pm[1], rx = Math.cos(O.th), rz = -Math.sin(O.th), fx = -Math.sin(O.th), fz = -Math.cos(O.th);
-      O.tx = clamp(O.tx + (-rx * dx + fx * dy) * s, -8, 48); O.tz = clamp(O.tz + (-rz * dx + fz * dy) * s, -16, 18); } pd = d; pm = mid;
+    if (pd) { O.rad = clamp(O.rad * pd / d, 12, 330); const s = O.rad * Math.tan(cam.fov * PI / 360) * 2 / H, dx = mid[0] - pm[0], dy = (mid[1] - pm[1]) / Math.max(.35, Math.cos(O.ph)), c = Math.cos(O.th), q = Math.sin(O.th); O.tx = clamp(O.tx + (-c * dx - q * dy) * s, -10, OFFICE_X2 + 4); O.tz = clamp(O.tz + (q * dx - c * dy) * s, OZ1 - 2, OZ2 + 2); } pd = d; pm = mid;
   });
-  cv.addEventListener('wheel', e => { e.preventDefault(); O.rad = clamp(O.rad * (1 + e.deltaY * .001), 8, 130); }, { passive: false });
+  cv.addEventListener('wheel', e => { e.preventDefault(); O.rad = clamp(O.rad * (1 + e.deltaY * .001), 12, 330); dirty = 2; }, { passive: false });
 
-  let W = 0, H = 0, t = 0; const v3 = new THREE.Vector3();
-  return {
+  /* ---------- tombol animasi + ganti mode ---------- */
+  let claude = false, anim = localStorage.getItem('fvckgame.claudeAnim') !== '0';
+  const sw = $('.tv-sw'); const setAnim = v => { anim = v; localStorage.setItem('fvckgame.claudeAnim', v ? '1' : '0'); sw.setAttribute('aria-checked', String(v)); dirty = 3;
+    if (!v) CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); };
+  sw.onclick = () => setAnim(!anim); setAnim(anim);
+  function suasana() { const T = TEMA[claude ? 'claude' : 'biasa']; sc.background.set(T.sky); sc.fog.color.set(T.sky); laut.color.set(T.laut); dangkal.color.set(T.dangkal); buih.color.set(T.buih); hemi.color.set(T.hs); hemi.groundColor.set(T.hg); hemi.intensity = T.hi; sun.color.set(T.sc); sun.intensity = T.si; sun.position.set(38 + T.sp[0], T.sp[1], 1 + T.sp[2]); r.shadowMap.needsUpdate = true; dirty = 3; }
+  suasana();
+  const api = {
     isOn: () => !wrap.hidden,
-    setActive(on) { if (on === !wrap.hidden) return; wrap.hidden = !on; if (on) { stT = 0; W = 0; } },
+    setActive(on) { if (on === !wrap.hidden) return; wrap.hidden = !on; if (on) { stT = 0; W = 0; cT = 0; } },
+    isClaude: () => claude,
+    setClaude(on) { if (on === claude) return; tutupInfo(); claude = on; gBiasa.visible = !on; gClaude.visible = on; cards.hidden = on; cbar.hidden = !on; wrap.classList.toggle('claude', on); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
     frame(dt) {
-      if (wrap.hidden) return; dt = Math.min(dt, .1); t += dt; syncRacks(); const st = getState && getState(); if (st) { S = st; st.walkers.forEach(q => stepWalker(q.role === 'KASIR' ? KS : SB, q, dt, t)); }
-      stT -= dt; if (stT <= 0) { stT = .6; pull(); }
-      if (st) st.agents.forEach(q => { const a = AG.find(z => z.role === q.role); if (a) { a.away = !!q.away; a.vs = q.away ? { x: q.x, z: q.z, mv: q.mv, talk: q.talk, note: q.note, to: { x: q.tx, z: q.tz } } : null; } });
-      AG.forEach(a => { stepAgent(a, dt, t); if (a.mode === 'break' || a.mode === 'toBreak' || a.mode === 'toDesk') { const fo = window.fvckOffice; if (fo && fo.markBreak) fo.markBreak(a.role); } });   // office.js tidak memanggil agen yang sedang istirahat
-      const w = wrap.clientWidth, h = wrap.clientHeight; if (w !== W || h !== H) { W = w; H = h; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); }
-      const R = O.rad * K(), sp = Math.sin(O.ph), cp = Math.cos(O.ph);
-      cam.position.set(O.tx + Math.sin(O.th) * sp * R, O.ty + cp * R, O.tz + Math.cos(O.th) * sp * R); cam.lookAt(O.tx, O.ty, O.tz);
-      ENT.forEach((e, i) => { const P = pills[i], g = e.fig.g.position; v3.set(g.x, 2.5, g.z).project(cam); const vis = v3.z < 1 && v3.z > -1, px = (v3.x * .5 + .5) * w, py = (-v3.y * .5 + .5) * h;
-        let txt = e.role === 'KASIR' || e.role === 'STOK-BOT' ? e.note : e.say; if (e.role === 'MANAGER' && e.mode === 'desk' && S && S.mgrNote) txt = '📋 ' + S.mgrNote;
-        P.p.style.display = vis ? '' : 'none'; P.p.style.left = px + 'px'; P.p.style.top = py + 'px'; P.b.style.left = px + 'px'; P.b.style.top = (py - 24) + 'px'; P.b.style.display = vis && txt ? '' : 'none'; if (P.b.textContent !== txt) P.b.textContent = txt || ''; });
-      r.render(sc, cam);
+      if (wrap.hidden) return; dt = Math.min(dt, .1); const w = wrap.clientWidth, h = wrap.clientHeight; if (w !== W || h !== H) { W = w; H = h; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); pas(true); }
+      syncRacks(); if (claude) { cT -= dt; if (cT <= 0) { cT = 60; tarik(); } }
+      const jalanin = !claude || anim; if (jalanin) t += dt;
+      if (!claude) { const st = getState && getState(); if (st) { S = st; st.walkers.forEach(q => stepWalker(q.role === 'KASIR' ? KS : SB, q, dt, t)); } stT -= dt; if (stT <= 0) { stT = .6; pull(); }
+        if (st) st.agents.forEach(q => { const a = AG.find(z => z.role === q.role); if (a) { a.away = !!q.away; a.vs = q.away ? { x: q.x, z: q.z, mv: q.mv, talk: q.talk, note: q.note, to: { x: q.tx, z: q.tz } } : null; } });
+        AG.forEach(a => { stepAgent(a, dt, t); if (a.mode === 'break' || a.mode === 'toBreak' || a.mode === 'toDesk') { const fo = window.fvckOffice; if (fo && fo.markBreak) fo.markBreak(a.role); } }); }   // office.js tidak memanggil agen yang sedang istirahat
+      else if (jalanin || dirty) stepClaude(jalanin ? dt : 0, t);
+      if (jalanin) hiasan(t);
+      let gerak = 0; const kk = 1 - Math.exp(-dt * 9); for (const q in O) { const d = O[q] - C[q]; gerak += Math.abs(d); C[q] += d * kk; }
+      if (!jalanin && !dirty && gerak < .004) return; if (dirty) dirty--;   // animasi mati: gambar ulang hanya kalau kamera / data berubah (hemat baterai)
+      letak(C); const pu = Math.round(C.th / (PI / 2)) * PI / 2; const sp = clamp(C.rad / 100, .4, 1.15), sk = clamp(C.rad / 75, 1, 1.4); papan.forEach(p => { p.rotation.y = pu; p.scale.setScalar(sp); });   // dari jauh tulisan + karakter sedikit dibesarkan supaya kebaca di HP
+      [gBiasa, gClaude].forEach(g => g.children.forEach(f => f.scale.setScalar(sk)));
+      gambarLabel(w, h, t); r.render(sc, cam);
     }
   };
+  return api;
 }
