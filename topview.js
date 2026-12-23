@@ -192,9 +192,9 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   let sibuk = false, sidik = '', gambarT = 0;
   async function tarik() {
     if (!getClaude || sibuk) return; sibuk = true; const m0 = gantiKe;
-    try { const d = await getClaude(), s = JSON.stringify(d); if (m0 === gantiKe && (s !== sidik || cErr || Date.now() - gambarT > 6e4)) { sidik = s; gambarT = Date.now(); cErr = ''; terima(d); } }
+    try { const d = await Promise.race([getClaude(), new Promise((_, no) => setTimeout(() => no(new Error('jaringan lambat')), 7e3))]), s = JSON.stringify(d); if (m0 === gantiKe && (s !== sidik || cErr || Date.now() - gambarT > 6e4)) { sidik = s; gambarT = Date.now(); cErr = ''; terima(d); } }
     catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); }
-    sibuk = false; cT = performance.now() + (cErr ? 15e3 : 3e3);
+    sibuk = false; cT = performance.now() + (cErr ? 5e3 : 3e3);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) cT = 0; });
   /* seberapa sering thread melapor. Hanya laporan ini yang memakai token Claude. */
