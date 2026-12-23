@@ -224,6 +224,7 @@ label.f{font-size:13px;font-weight:600;color:var(--ink);display:block;margin:8px
 .tv-pill small{display:block;font-size:11px;color:var(--ink2);padding-left:13px}
 .tv-pill.mgr{background:var(--sun)}.claude .tv-pill.mgr{background:#d97757;color:#fff}.claude .tv-pill.mgr b i{background:#fff!important}
 .tv-pill.sel{box-shadow:0 0 0 3px rgba(17,17,17,.22);z-index:2}
+.tv-pill.ucap small{font-weight:600;color:var(--ink);padding-bottom:1px}.tv-pill.ucap::after{content:"";position:absolute;left:50%;bottom:-5px;width:8px;height:8px;margin-left:-4px;background:inherit;border:solid var(--ink);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}.claude .tv-pill.mgr.ucap small{color:#fff}
 .tv-dot{position:absolute;left:0;top:0;width:10px;height:10px;border-radius:50%;border:1.5px solid var(--ink)}
 .tv-hint{position:absolute;left:12px;max-width:calc(100% - 84px);background:rgba(255,253,243,.94);border-radius:14px;padding:8px 12px;line-height:1.35;bottom:calc(env(safe-area-inset-bottom,0px) + 22px);color:var(--ink);font-size:12px;font-weight:600;pointer-events:none;transition:opacity .4s}.tv-hint.off{opacity:0}
 #tv .tv-fit{position:absolute;right:12px;bottom:calc(env(safe-area-inset-bottom,0px) + 14px);width:46px;height:46px;padding:0;background:rgba(255,253,243,.94);box-shadow:0 2px 0 var(--ink)}.tv-fit svg{width:20px;height:20px}

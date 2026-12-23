@@ -178,14 +178,41 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   let CL = [], cData = null, cErr = '', cT = 0, bos = null;
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
+  /* ---- transisi, dipicu perubahan status yang nyata (jalan di browser, tanpa token) ----
+     tugas baru : koordinator jalan ke karyawan, memberi tugas, lalu karyawan jalan ke meja. Paling banyak 3 antre; sisanya langsung ke meja.
+     selesai    : karyawan berdiri, jalan ke plaza, lalu santai. Karyawan baru masuk dari gapura, yang keluar jalan ke gapura. */
+  let antre = [], pulang = [], pernah = false; const GAPURA = NODES.ENT, ucap = (e, teks, dtk) => { e.say = teks; e.sayT = dtk; };
+  const berhenti = ex => { const [a, b] = ex; if (!b) return ex; const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = Math.min(1, 1.5 / d); return [[a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], ...ex.slice(1)]; };   // titik berdiri di depan karyawan
+  const pergiKe = (e, dari, ke) => { e.path = joinPath(dari, ke); e.pi = 1; if (e.path.length < 2) e.path.push(ke[0]); };
+  const lepas = c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } hapusLabel(c); }, hilang = c => { buang(c.fig); gClaude.remove(c.fig.g); };
+  const keMeja = c => { c.tahan = 0; const s = kosong('kerja') || kosong('tunggu'); if (s && !(c.s && c.s.L)) tempati(c, s); };
+  function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.ex = [bos.L.seat, ...bos.L.exit]; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
+  function rapikan() { antre = []; pulang.forEach(hilang); pulang = []; CL.forEach(c => { c.say = ''; if (c.tahan) keMeja(c); }); bosDuduk(); }   // animasi dimatikan: semua langsung di tempatnya
+  function stepBos(dt, t) {
+    const f = bos.fig, kerja = CL.some(c => c.jenis === 'kerja' && !c.tahan), sah = c => c && CL.includes(c) && c.jenis === 'kerja';
+    if (bos.mode === 'duduk' || bos.mode === 'pulang') { while (antre.length && !sah(antre[0])) antre.shift(); if (antre.length && !(bos.mode === 'pulang' && bos.pi < 2)) { const c = antre.shift(); bos.c = c; bos.ke = berhenti(c.s.ex); if (bos.mode === 'pulang') { const p = f.g.position, n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; bos.ex = [[p.x, p.z], n]; } pergiKe(bos, bos.ex, bos.ke); bos.mode = 'pergi'; } }
+    if (bos.mode === 'duduk') { turn(f, 0, dt); pose(f, kerja ? 'type' : 'sit', dt, t); layar(bos.L, kerja); return; }
+    layar(bos.L, false); const c = bos.c;
+    if (bos.mode === 'pergi') { if (jalan(bos, f, 4.6, dt, t)) { bos.ex = bos.ke; bos.mode = 'bicara'; bos.T = -1; } return; }
+    if (bos.mode === 'bicara') {
+      if (!sah(c)) bos.T = 99; else { const p = c.fig.g.position, b = f.g.position; turn(f, Math.atan2(-(p.x - b.x), -(p.z - b.z)), dt); pose(f, 'stand', dt, t); if (c.path) return;   // tunggu karyawan sampai dulu
+        if (bos.T < 0) { bos.T = 0; ucap(bos, 'Tugas baru: ' + (c.tugas[0].judul || ''), 3); } const T0 = bos.T; bos.T += dt; if (T0 < 1.6 && bos.T >= 1.6) ucap(c, 'Siap, kukerjakan!', 3); }
+      if (bos.T > 3) { if (sah(c)) keMeja(c); bos.c = null; pergiKe(bos, bos.ex, [bos.L.seat, ...bos.L.exit]); bos.mode = 'pulang'; } return; }
+    if (jalan(bos, f, 3.4, dt, t)) bosDuduk();
+  }
   function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
     cData = d; const kini = d.mode === 'mati' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // laporan mati: umur dihitung dari data terakhir, jadi isi kantor ikut diam
     for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = peranDari(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
-    CL = CL.filter(c => { if (tim.has(c.id)) return true; if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); return false; });
+    const halus = anim && pernah && claude; pernah = true;
+    CL = CL.filter(c => { if (tim.has(c.id)) return true; lepas(c); if (halus && c.s && !c.path) { bawa(c.fig); pergiKe(c, c.s.ex, [GAPURA]); pulang.push(c); } else hilang(c); return false; });
     for (const [p, tugas] of tim) { tugas.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
-      let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: p, name: p, fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
-      const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis; Object.assign(c, { tugas, jenis, status: teks, warna, say: '' }); if (ganti || !c.s) { const s = kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru); else c.fig.g.visible = false; } }
-    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
+      let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: p, name: p, say: '', fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
+      const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis, lama = c.kerjaan, kini2 = tugas.filter(q => q.state === 'working').map(q => q.id); Object.assign(c, { tugas, jenis, status: teks, warna, kerjaan: kini2 });
+      if (baru && halus) { c.s = { x: GAPURA[0], z: GAPURA[1], ry: 0, pose: 'stand', ex: [GAPURA] }; c.fig.g.position.set(GAPURA[0], 0, GAPURA[1]); }   // karyawan baru datang dari gapura
+      if (halus && jenis === 'kerja' && !c.tahan && antre.length < 3 && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { if (baru) { const s = kosong('tunggu'); if (s) tempati(c, s); } c.tahan = 45; antre.push(c); continue; }
+      if (!ganti && c.s) continue; c.tahan = 0; if (halus && !baru) { const st = tugas[0].state; if (st === 'done') ucap(c, 'Selesai!', 6); else if (st === 'failed') ucap(c, 'Ada kendala', 6); else if (jenis === 'tunggu') ucap(c, teks, 6); }
+      const s = (halus && jenis === 'santai' && !baru && kosong('tunggu')) || kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
+    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
     segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
   /* ambil data tiap 3 detik selama kantor Claude terbuka dan terlihat (tidak memakai token Claude). Digambar ulang hanya kalau isinya berubah, atau tiap menit supaya tugas lama keluar. */
@@ -198,12 +225,13 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) cT = 0; });
   /* seberapa sering thread melapor. Hanya laporan ini yang memakai token Claude. */
-  const LAPOR = { mati: ['Mati', 'Mati', '0 laporan. Status berhenti di data terakhir.'], mulai: ['Hemat', 'Hemat', '2 laporan tiap kali tugas dikerjakan: saat mulai dan saat berhenti.'], 10: ['10 mnt', 'Tiap 10 menit', 'Seperti Hemat, ditambah paling banyak 6 laporan per jam untuk tiap tugas yang sedang jalan.'], 5: ['5 mnt', 'Tiap 5 menit', 'Seperti Hemat, ditambah paling banyak 12 laporan per jam untuk tiap tugas yang sedang jalan.'] };
+  const LAPOR = { mati: ['Mati', 'Mati', 'Status berhenti di data terakhir. 0 laporan.'], mulai: ['Hemat', 'Hemat', 'Mulai dan selesai muncul dalam hitungan detik. 2 laporan tiap kali tugas dikerjakan.'],
+    10: ['Rinci', 'Rinci', 'Seperti Hemat, sama cepatnya. Di kartu tugas ada tambahan langkah yang sedang dikerjakan, diganti tiap 10 menit: paling banyak 6 laporan lagi per jam per tugas.'], 5: ['Rinci+', 'Lebih rinci', 'Seperti Rinci, tapi langkahnya diganti tiap 5 menit: paling banyak 12 laporan lagi per jam per tugas.'] };
   let gantiKe = 0; const lapB = $('[data-lap]'), mati = () => !!cData && cData.mode === 'mati', kapan = u => ((Date.now() - u) / 36e5 > 20 ? new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' : '') + jam(u);
   function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; lapB.disabled = !u; lapB.querySelector('b').textContent = u ? (LAPOR[cData.mode] || LAPOR.mulai)[0] : '…'; lapB.classList.toggle('off', mati()); el.textContent = !u ? 'Status belum tersambung' + (cErr ? ': ' + cErr : '') : (mati() ? 'Berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (terputus)' : ''); }
   function bukaLaporan(catatan, tautan) {
-    tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = 'Seberapa sering tugas melapor?'; em.textContent = 'Laporan: ' + (LAPOR[cData.mode] || LAPOR.mulai)[1]; em.style.background = mati() ? '#ffca1f' : '#22b866';
-    info.querySelector('p').textContent = catatan || 'Hanya laporan yang memakai token Claude. Situs mengecek data tiap 3 detik tanpa token.'; ib.textContent = '';
+    tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = 'Serinci apa tugas melapor?'; em.textContent = 'Laporan: ' + (LAPOR[cData.mode] || LAPOR.mulai)[1]; em.style.background = mati() ? '#ffca1f' : '#22b866';
+    info.querySelector('p').textContent = catatan || 'Situs mengecek status tiap 3 detik tanpa token, di semua pilihan. Yang memakai token Claude hanya laporan dari tugas.'; ib.textContent = '';
     if (tautan && /^https:\/\/claude\.ai\//.test(cData.proyek || '')) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = 'Buka chat proyek'; ib.append(a); }
     for (const k of ['mati', 'mulai', '10', '5']) { const b = document.createElement('button'), n = document.createElement('strong'), d = document.createElement('span'); b.className = 'tv-pil'; b.setAttribute('aria-pressed', String(k === cData.mode)); n.textContent = LAPOR[k][1]; d.textContent = LAPOR[k][2]; b.append(n, d); b.onclick = () => pilihLapor(k); ib.append(b); }
     info.hidden = false; info.scrollTop = 0;
@@ -218,10 +246,13 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   }
   lapB.onclick = () => { if (!lapB.disabled) bukaLaporan(); };
   function stepClaude(dt, t) {
-    const jln = CL.filter(c => c.path).length;
-    CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.4, dt, t)) { c.path = null; bawa(f, s); } return; }
-      turn(f, s.ry, dt); pose(f, s.pose, dt, t); if (s.L) layar(s.L, true); if (c.jenis === 'santai') { c.dwell -= dt; if (c.dwell < 0) { const n = jln < 3 && kosong('santai'); if (n) tempati(c, n); else c.dwell = 8; } } });
-    if (bos) { turn(bos.fig, 0, dt); pose(bos.fig, CL.some(c => c.jenis === 'kerja') ? 'type' : 'sit', dt, t); layar(bos.L, CL.some(c => c.jenis === 'kerja')); }
+    const jln = CL.filter(c => c.path).length; [bos, ...CL].forEach(c => { if (c && c.say && (c.sayT -= dt) <= 0) c.say = ''; });
+    CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.8, dt, t)) { c.path = null; bawa(f, s); } return; }
+      const diajak = bos && bos.mode === 'bicara' && bos.c === c && !s.L; if (c.tahan && (c.tahan -= dt) <= 0) { antre = antre.filter(q => q !== c); if (bos.c !== c) return keMeja(c); c.tahan = .1; }
+      turn(f, diajak ? Math.atan2(-(bos.fig.g.position.x - s.x), -(bos.fig.g.position.z - s.z)) : s.ry, dt); pose(f, s.pose === 'lambai' && c.jenis !== 'tunggu' ? 'stand' : s.pose, dt, t); if (s.L) layar(s.L, true);
+      if (c.jenis === 'santai') { c.dwell -= dt; if (c.dwell < 0) { const n = jln < 3 && kosong('santai'); if (n) tempati(c, n); else c.dwell = 8; } } });
+    pulang = pulang.filter(c => { if (!jalan(c, c.fig, 2.8, dt, t)) return true; hilang(c); return false; });
+    if (bos) stepBos(dt, t);
   }
 
   /* ---------- benda bergerak: bola futsal, ikan koi, air mancur, api ---------- */
@@ -245,12 +276,12 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   let sel = null; const v3 = new THREE.Vector3(), GESER = [[0, 0], [0, -22], [0, 24], [-.46, -6], [.46, -6], [-.4, -28], [.4, -28], [0, -44], [-.46, 18], [.46, 18], [0, 46], [0, -66]];   // [geser x (kali lebar kapsul), geser y (px)]
   function gambarLabel(w, h, t) {
     const L = claude ? [...(bos ? [bos] : []), ...CL.filter(c => c.s)] : [...AG, KS, SB], sempit = w < 620, maxOpen = sempit ? 3 : 7, atas = sempit ? 132 : 92, kotak = [];
-    const bicara = L.filter(e => e.say && e.jenis !== 'bos'), putar = Math.floor(t / 4.5) * maxOpen % Math.max(1, bicara.length), buka = new Set(bicara.length <= maxOpen ? bicara : Array.from({ length: maxOpen }, (_, i) => bicara[(putar + i) % bicara.length])); if (sel) buka.add(sel);
+    const bicara = L.filter(e => e.say), putar = Math.floor(t / 4.5) * maxOpen % Math.max(1, bicara.length), buka = new Set(bicara.length <= maxOpen ? bicara : Array.from({ length: maxOpen }, (_, i) => bicara[(putar + i) % bicara.length])); if (sel) buka.add(sel);
     LB.forEach((l, e) => { if (!L.includes(e)) { l.el.style.display = l.dot.style.display = 'none'; l.tampil = false; } });
-    const urut = L.map(e => { const l = ambilLabel(e), g = e.fig.g.position; v3.set(g.x, e.fig.b.tinggi * e.fig.g.scale.y, g.z).project(cam); const x = (v3.x * .5 + .5) * w, y = (-v3.y * .5 + .5) * h; return { e, l, x, y, ada: v3.z < 1 && x > -10 && x < w + 10 && y > atas - 20 && y < h + 10, p: (e === sel ? 100 : 0) + (e.role === 'MANAGER' || e.jenis === 'bos' ? 40 : 0) + (buka.has(e) ? 20 : 0) + (e.w || e.jenis === 'tunggu' ? 10 : 0) + (e.jenis === 'kerja' ? 30 : 0) + (l.tampil ? 5 : 0) }; }).sort((a, b) => b.p - a.p);
+    const urut = L.map(e => { const l = ambilLabel(e), g = e.fig.g.position; v3.set(g.x, e.fig.b.tinggi * e.fig.g.scale.y, g.z).project(cam); const x = (v3.x * .5 + .5) * w, y = (-v3.y * .5 + .5) * h; return { e, l, x, y, ada: v3.z < 1 && x > -10 && x < w + 10 && y > atas - 20 && y < h + 10, p: (e === sel ? 100 : 0) + (claude && e.say ? 60 : 0) + (e.role === 'MANAGER' || e.jenis === 'bos' ? 40 : 0) + (buka.has(e) ? 20 : 0) + (e.w || e.jenis === 'tunggu' ? 10 : 0) + (e.jenis === 'kerja' ? 30 : 0) + (l.tampil ? 5 : 0) }; }).sort((a, b) => b.p - a.p);
     urut.forEach(({ e, l, x, y, ada }) => {
       const on = claude ? 0 : (e.mode && e.mode !== 'desk' ? false : e.w), warna = claude ? e.warna : on ? '#22b866' : e.mode === 'break' ? '#ffb020' : '#a3a096', op = buka.has(e), nama = potong(e.name, sempit ? 17 : 30), sub = op ? potong(e.role === 'MANAGER' && S && S.mgrNote && e.mode === 'desk' ? S.mgrNote : e.say || '', 34) : '', key = nama + '|' + sub + '|' + warna + '|' + (e === sel);
-      if (l.key !== key) { l.key = key; l.nm.textContent = nama; l.sb.textContent = sub; l.sb.style.display = sub ? '' : 'none'; l.dt.style.background = l.dot.style.background = warna; l.el.className = 'tv-pill' + (e.role === 'MANAGER' || e.jenis === 'bos' ? ' mgr' : '') + (e === sel ? ' sel' : ''); l.el.style.display = ''; l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
+      if (l.key !== key) { l.key = key; l.nm.textContent = nama; l.sb.textContent = sub; l.sb.style.display = sub ? '' : 'none'; l.dt.style.background = l.dot.style.background = warna; l.el.className = 'tv-pill' + (e.role === 'MANAGER' || e.jenis === 'bos' ? ' mgr' : '') + (e === sel ? ' sel' : '') + (claude && sub ? ' ucap' : ''); l.el.style.display = ''; l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
       let ok = null; if (ada) for (const g of l.g ? [l.g, ...GESER] : GESER) { const x1 = clamp(x - l.w / 2 + g[0] * l.w, 6, Math.max(6, w - l.w - 6)), oy = g[1], y2 = y + oy, q = [x1 - 3, y2 - l.h - 2, x1 + l.w + 3, y2 + 2]; if (q[1] < atas || y2 > h - 40) continue; if (!kotak.some(k => q[0] < k[2] && q[2] > k[0] && q[1] < k[3] && q[3] > k[1])) { ok = [x1, oy]; kotak.push(q); l.g = g; break; } }
       if (!ok) l.g = null; l.tampil = !!ok; l.el.style.display = ok ? '' : 'none'; l.dot.style.display = ada && !ok ? '' : 'none'; l.px = x; l.py = y; if (!ok) for (const k of kotak) if (x > k[0] - 6 && x < k[2] + 6 && y > k[1] - 6 && y < k[3] + 6) y = k[1] - 7;   // titik tidak menutupi tulisan
       if (ok) { l.oy += (ok[1] - l.oy) * (anim || !claude ? .2 : 1); l.el.style.transform = `translate(${ok[0].toFixed(1)}px,${(y + l.oy - l.h).toFixed(1)}px)`; l.rect = [ok[0], y + l.oy - l.h, ok[0] + l.w, y + l.oy]; } else { l.rect = null; l.dot.style.transform = `translate(${(x - 5).toFixed(1)}px,${(y - 5).toFixed(1)}px)`; }
@@ -312,7 +343,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   /* ---------- tombol animasi + ganti mode ---------- */
   let claude = false, anim = localStorage.getItem('fvckgame.claudeAnim') !== '0';
   const sw = $('[data-anim]'); const setAnim = v => { anim = v; localStorage.setItem('fvckgame.claudeAnim', v ? '1' : '0'); sw.setAttribute('aria-checked', String(v)); dirty = 3;
-    if (!v) CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); };
+    if (!v) CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); if (!v) rapikan(); };
   sw.onclick = () => setAnim(!anim); setAnim(anim);
   function suasana() { const T = TEMA[claude ? 'claude' : 'biasa']; sc.background.set(T.sky); sc.fog.color.set(T.sky); laut.color.set(T.laut); dangkal.color.set(T.dangkal); buih.color.set(T.buih); hemi.color.set(T.hs); hemi.groundColor.set(T.hg); hemi.intensity = T.hi; sun.color.set(T.sc); sun.intensity = T.si; sun.position.set(38 + T.sp[0], T.sp[1], 1 + T.sp[2]); r.shadowMap.needsUpdate = true; dirty = 3; }
   suasana();
