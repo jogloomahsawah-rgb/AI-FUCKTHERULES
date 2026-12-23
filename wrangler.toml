@@ -33,6 +33,7 @@ crons = ["*/15 * * * *"]   # pemicu jadwal agen (satu saja, gratis)
 # Rahasia tambahan: npx wrangler secret put FIREBASE_SA   (isi: seluruh teks file JSON service account)
 
 # Status thread proyek Claude untuk kantor Claude (rute /claude, khusus admin). Isinya ditulis Claude, bukan oleh Worker.
-[[kv_namespaces]]
-binding = "CLAUDE_KV"
-id = "3729131a629d4c5d914be4bcc70748d6"
+[[d1_databases]]
+binding = "CLAUDE_DB"
+database_name = "fvck-ai-claude-status"
+database_id = "378d87f3-9423-4354-9a68-cf6958632ab2"

@@ -14,7 +14,7 @@ const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minu
 export function initTopView({ THREE, getState, getHangers, report, getClaude, setMode }) {
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
   wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
-  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-sw" data-live role="switch" aria-checked="true"><span>Langsung</span><i></i></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
+  <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-lap" data-lap aria-haspopup="dialog"><span>Laporan</span><b>…</b></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
   <div class="tv-zoom"><button data-z="-1" aria-label="Perbesar">+</button><button data-z="1" aria-label="Perkecil">−</button></div>
   <button class="tv-fit" aria-label="Lihat seluruh kantor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
   <div class="tv-hint">${KOMP ? 'Geser untuk putar, klik kanan + geser untuk pindah, roda mouse untuk zoom, klik karakter untuk info' : 'Geser untuk putar, cubit untuk zoom, ketuk karakter untuk info'}</div>
@@ -179,7 +179,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
   function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
-    cData = d; const kini = d.mode === 'hemat' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // mode hemat: umur dihitung dari data terakhir, jadi isi kantor ikut diam
+    cData = d; const kini = d.mode === 'mati' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // laporan mati: umur dihitung dari data terakhir, jadi isi kantor ikut diam
     for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = peranDari(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
     CL = CL.filter(c => { if (tim.has(c.id)) return true; if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } buang(c.fig); gClaude.remove(c.fig.g); hapusLabel(c); return false; });
     for (const [p, tugas] of tim) { tugas.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
@@ -188,17 +188,35 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; }
     segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
-  async function tarik() { if (!getClaude) return; try { terima(await getClaude()); cErr = ''; } catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); } }
-  /* mode status: 'langsung' = tiap thread melapor saat mulai / berhenti (pakai sedikit token Claude), 'hemat' = tidak ada laporan sama sekali, status diam di data terakhir */
-  const swL = $('[data-live]'), hemat = () => !!cData && cData.mode === 'hemat', kapan = u => ((Date.now() - u) / 36e5 > 20 ? new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' : '') + jam(u);
-  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; swL.setAttribute('aria-checked', String(!!u && !hemat())); swL.disabled = !u; el.textContent = !u ? 'Status belum tersambung' + (cErr ? ': ' + cErr : '') : (hemat() ? 'Hemat token, berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (gagal memuat)' : ''); }
-  const pesan = (judul, teks, link) => { tutupInfo(); const url = cData && cData.proyek, ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = judul; em.textContent = hemat() ? 'Hemat token' : 'Langsung'; em.style.background = hemat() ? '#ffca1f' : '#22b866'; info.querySelector('p').textContent = teks; ib.textContent = '';
-    if (link && url && /^https:\/\/claude\.ai\//.test(url)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = url; a.textContent = 'Buka chat proyek'; ib.append(a); } info.hidden = false; };
-  swL.onclick = async () => { if (swL.disabled || !setMode) return; const m = hemat() ? 'langsung' : 'hemat'; swL.disabled = true;
-    try { const d = await setMode(m); cData.mode = d.mode; cData.catatan = d.catatan; cErr = ''; terima(cData);
-      if (m === 'hemat') pesan('Mode hemat menyala', d.catatan === 'hemat' ? 'Tidak ada token Claude yang dipakai untuk kantor ini. Status berhenti di data terakhir.' : 'Situs berhenti menerima kabar. Thread yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua thread berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan status langsung" di chat proyek.', d.catatan !== 'hemat');
-      else if (d.catatan === 'hemat') pesan('Tinggal satu langkah', 'Claude masih mencatat mode hemat. Tulis "nyalakan status langsung" di chat proyek supaya thread mulai melapor lagi.', true); else pesan('Mode langsung menyala', 'Tiap thread melapor saat mulai dan berhenti bekerja. Ini memakai sedikit token Claude.'); }
-    catch (e) { segarkan(); pesan('Belum bisa diganti', e.message || 'Coba lagi sebentar.'); } swL.disabled = false; };
+  /* ambil data tiap 3 detik selama kantor Claude terbuka dan terlihat (tidak memakai token Claude). Digambar ulang hanya kalau isinya berubah, atau tiap menit supaya tugas lama keluar. */
+  let sibuk = false, sidik = '', gambarT = 0;
+  async function tarik() {
+    if (!getClaude || sibuk) return; sibuk = true; const m0 = gantiKe;
+    try { const d = await getClaude(), s = JSON.stringify(d); if (m0 === gantiKe && (s !== sidik || cErr || Date.now() - gambarT > 6e4)) { sidik = s; gambarT = Date.now(); cErr = ''; terima(d); } }
+    catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); }
+    sibuk = false; cT = performance.now() + (cErr ? 15e3 : 3e3);
+  }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) cT = 0; });
+  /* seberapa sering thread melapor. Hanya laporan ini yang memakai token Claude. */
+  const LAPOR = { mati: ['Mati', 'Mati', '0 laporan. Status berhenti di data terakhir.'], mulai: ['Hemat', 'Hemat', '2 laporan tiap kali tugas dikerjakan: saat mulai dan saat berhenti.'], 10: ['10 mnt', 'Tiap 10 menit', 'Seperti Hemat, ditambah paling banyak 6 laporan per jam untuk tiap tugas yang sedang jalan.'], 5: ['5 mnt', 'Tiap 5 menit', 'Seperti Hemat, ditambah paling banyak 12 laporan per jam untuk tiap tugas yang sedang jalan.'] };
+  let gantiKe = 0; const lapB = $('[data-lap]'), mati = () => !!cData && cData.mode === 'mati', kapan = u => ((Date.now() - u) / 36e5 > 20 ? new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' : '') + jam(u);
+  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; lapB.disabled = !u; lapB.querySelector('b').textContent = u ? (LAPOR[cData.mode] || LAPOR.mulai)[0] : '…'; lapB.classList.toggle('off', mati()); el.textContent = !u ? 'Status belum tersambung' + (cErr ? ': ' + cErr : '') : (mati() ? 'Berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (terputus)' : ''); }
+  function bukaLaporan(catatan, tautan) {
+    tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = 'Seberapa sering tugas melapor?'; em.textContent = 'Laporan: ' + (LAPOR[cData.mode] || LAPOR.mulai)[1]; em.style.background = mati() ? '#ffca1f' : '#22b866';
+    info.querySelector('p').textContent = catatan || 'Hanya laporan yang memakai token Claude. Situs mengecek data tiap 3 detik tanpa token.'; ib.textContent = '';
+    if (tautan && /^https:\/\/claude\.ai\//.test(cData.proyek || '')) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = 'Buka chat proyek'; ib.append(a); }
+    for (const k of ['mati', 'mulai', '10', '5']) { const b = document.createElement('button'), n = document.createElement('strong'), d = document.createElement('span'); b.className = 'tv-pil'; b.setAttribute('aria-pressed', String(k === cData.mode)); n.textContent = LAPOR[k][1]; d.textContent = LAPOR[k][2]; b.append(n, d); b.onclick = () => pilihLapor(k); ib.append(b); }
+    info.hidden = false; info.scrollTop = 0;
+  }
+  async function pilihLapor(m) {
+    if (!setMode || m === cData.mode) return; info.querySelectorAll('.tv-pil').forEach(b => { b.disabled = true; });
+    try { const d = await setMode(m); gantiKe++; sidik = ''; cErr = ''; terima({ ...cData, mode: d.mode, catatan: d.catatan });
+      if (m === 'mati' && d.catatan !== 'mati') bukaLaporan('Sudah mati. Tugas yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan laporan kantor" di chat proyek.', true);
+      else if (m !== 'mati' && d.catatan === 'mati') bukaLaporan('Tinggal satu langkah: Claude masih mencatat laporan mati. Tulis "nyalakan laporan kantor" di chat proyek.', true);
+      else bukaLaporan(m === 'mati' ? 'Sudah mati. Tidak ada token Claude yang dipakai untuk kantor ini.' : 'Tersimpan. Tugas mengikuti pilihan ini mulai laporan berikutnya.'); }
+    catch (e) { bukaLaporan('Belum bisa diganti: ' + (e.message || 'coba lagi sebentar') + '.'); }
+  }
+  lapB.onclick = () => { if (!lapB.disabled) bukaLaporan(); };
   function stepClaude(dt, t) {
     const jln = CL.filter(c => c.path).length;
     CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.4, dt, t)) { c.path = null; bawa(f, s); } return; }
@@ -249,11 +267,11 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     if (claude) { st.textContent = e.status; st.style.background = e.warna; const url = cData && /^https:\/\/claude\.ai\//.test(cData.proyek || '') ? cData.proyek : '';
       const taut = (kelas, href) => { const a = document.createElement(href ? 'a' : 'div'); a.className = kelas; if (href) { a.target = '_blank'; a.rel = 'noopener'; a.href = href; } return a; };
       if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di chat proyek, lalu membagikannya ke karyawan.'; if (url) { const a = taut('btn pri', url); a.textContent = 'Buka chat proyek'; bt.append(a); } }
-      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', url && url + '?thread=' + encodeURIComponent(q.id)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j, k); bt.append(a); } } }
+      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', url && url + '?thread=' + encodeURIComponent(q.id)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j); if (q.langkah && q.state === 'working') { const l = document.createElement('em'); l.textContent = q.langkah; a.append(l); } a.append(k); bt.append(a); } } }
     else { st.textContent = e.w && (!e.mode || e.mode === 'desk') ? 'Kerja' : e.mode === 'break' ? 'Istirahat' : 'Santai'; st.style.background = e.w ? '#22b866' : '#ffb020'; ds.textContent = e.say || e.task || 'Belum ada tugas.'; if (e.role === 'MANAGER') { const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Lihat laporan'; b.onclick = () => openRep(false); bt.append(b); } }
   }
   function bukaInfo(e) {
-    sel = e; $('.tv-hint').classList.add('off'); isiInfo(e); info.scrollTop = 0; info.hidden = false; const p = e.fig.g.position; O.tx = p.x; O.tz = p.z; O.rad = Math.min(O.rad, W < 620 ? 46 : 40); dirty = 2;
+    sel = e; $('.tv-hint').classList.add('off'); isiInfo(e); info.hidden = false; info.scrollTop = 0; const p = e.fig.g.position; O.tx = p.x; O.tz = p.z; O.rad = Math.min(O.rad, W < 620 ? 46 : 40); dirty = 2;
   }
   let S = null, stT = 0;
   function pull() {
@@ -305,7 +323,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     setClaude(on) { if (on === claude) return; tutupInfo(); claude = on; gBiasa.visible = !on; gClaude.visible = on; cards.hidden = on; cbar.hidden = !on; wrap.classList.toggle('claude', on); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
     frame(dt) {
       if (wrap.hidden) return; dt = Math.min(dt, .1); const w = wrap.clientWidth, h = wrap.clientHeight; if (w !== W || h !== H) { W = w; H = h; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); pas(true); }
-      syncRacks(); if (claude) { cT -= dt; if (cT <= 0) { cT = 60; tarik(); } }
+      syncRacks(); if (claude) { if (performance.now() >= cT) { cT = performance.now() + 3e3; tarik(); } }
       const jalanin = !claude || anim; if (jalanin) t += dt;
       if (!claude) { const st = getState && getState(); if (st) { S = st; st.walkers.forEach(q => stepWalker(q.role === 'KASIR' ? KS : SB, q, dt, t)); } stT -= dt; if (stT <= 0) { stT = .6; pull(); }
         if (st) st.agents.forEach(q => { const a = AG.find(z => z.role === q.role); if (a) { a.away = !!q.away; a.vs = q.away ? { x: q.x, z: q.z, mv: q.mv, talk: q.talk, note: q.note, to: { x: q.tx, z: q.tz } } : null; } });
