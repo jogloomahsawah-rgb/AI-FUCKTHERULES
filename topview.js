@@ -248,10 +248,10 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
   function rapikan() { antre = []; pulang.forEach(hilang); pulang = []; CL.forEach(c => { c.say = ''; if (c.tahan) keMeja(c); }); bosDuduk(); }   // animasi dimatikan: semua langsung di tempatnya
   function stepBos(dt, t) {
-    const f = bos.fig, kerja = CL.some(c => c.jenis === 'kerja' && !c.tahan), sah = c => c && CL.includes(c) && c.jenis === 'kerja' && c.s && c.s.rapat; antre = antre.filter(sah);
+    const f = bos.fig, kerja = CL.some(c => c.jenis === 'kerja' && !c.tahan) || bos.tugas.some(q => q.state === 'working'), sah = c => c && CL.includes(c) && c.jenis === 'kerja' && c.s && c.s.rapat; antre = antre.filter(sah);
     if (antre.length && bos.mode === 'duduk') { pergiKe(bos, [bos.L.seat, ...bos.L.exit], RPT.bos); bos.mode = 'pergi'; }
     else if (antre.length && bos.mode === 'pulang' && bos.pi >= RPT.bos.length && bos.pi < bos.path.length - bos.L.exit.length) { const p = f.g.position, n = bos.path[bos.pi]; pergiKe(bos, [[p.x, p.z], n], RPT.bos); bos.mode = 'pergi'; }   // baru di jalan: balik ke ruang rapat
-    if (bos.mode === 'duduk') { turn(f, 0, dt); pose(f, kerja ? 'type' : 'sit', dt, t); layar(bos.L, kerja); return; }
+    if (bos.mode === 'duduk') { if (bos.tanya) ucap(bos, bos.tanya, 2); turn(f, 0, dt); pose(f, kerja ? 'type' : 'sit', dt, t); layar(bos.L, kerja); return; }
     layar(bos.L, false);
     if (bos.mode === 'pergi') { if (jalan(bos, f, 4.6, dt, t)) { bos.mode = 'bicara'; bos.c = null; } return; }
     if (bos.mode === 'bicara') {
@@ -262,18 +262,21 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     if (jalan(bos, f, 3.4, dt, t)) bosDuduk();
   }
   function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
-    cData = d; const kini = d.mode === 'mati' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // laporan mati: umur dihitung dari data terakhir, jadi isi kantor ikut diam
-    for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = K.nama(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
+    cData = d; const kini = d.mode === 'mati' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map(), utama = K.id === 'duet' ? kanalDari({ peran: d.utama || ' ' }) : '', tUtama = [], rata = s => s.replace(/[\s_-]+/g, ' ');   // utama = channel kepala, tugasnya dipegang karakter utama (bos), bukan karakter sendiri. laporan mati: umur dihitung dari data terakhir, jadi isi kantor ikut diam
+    for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = K.nama(q); if (d.utama && rata(p) === rata(utama)) { tUtama.push({ ...q, state: st }); continue; } if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
     const halus = anim && pernah && claude; pernah = true;
     CL = CL.filter(c => { if (tim.has(c.id)) return true; lepas(c); if (halus && c.s && !c.path) { bawa(c.fig); pergiKe(c, c.s.ex, [GAPURA]); pulang.push(c); } else hilang(c); return false; });
-    for (const [p, tugas] of tim) { tugas.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
+    const susun = l => l.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
+    for (const [p, tugas] of tim) { susun(tugas);
       let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); const fig = K.fig(n); c = { id: p, name: p, say: '', fig, rupa: fig.rupa }; K.grup.add(c.fig.g); CL.push(c); }
       const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis, lama = c.kerjaan, kini2 = tugas.filter(q => q.state === 'working').map(q => q.id); Object.assign(c, { tugas, jenis, status: teks, warna, kerjaan: kini2 });
       if (baru && halus) { c.s = { x: GAPURA[0], z: GAPURA[1], ry: 0, pose: 'stand', ex: [GAPURA] }; c.fig.g.position.set(GAPURA[0], 0, GAPURA[1]); }   // karyawan baru datang dari gapura
       if (halus && jenis === 'kerja' && !c.tahan && kosong('rapat') && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { const q = tugas.find(q => q.state === 'working' && !(lama || []).includes(q.id)) || tugas[0]; c.arahan = q.judul || ''; tempati(c, kosong('rapat')); c.tahan = 45; antre = antre.filter(q => q !== c); antre.push(c); continue; }
       if (!ganti && c.s) continue; c.tahan = 0; if (halus && !baru) { const st = tugas[0].state; if (st === 'done') ucap(c, 'Selesai!', 6); else if (st === 'failed') ucap(c, 'Ada kendala', 6); else if (jenis === 'tunggu') ucap(c, teks, 6); }
       const s = kosong(jenis, c) || kosong('santai') || kosong('tunggu', c); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
-    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: K.fig(0, true), jenis: 'bos', warna: K.aksen, say: '', status: 'Membagi pekerjaan' }; K.grup.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
+    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: K.fig(0, true), jenis: 'bos', tugas: [], warna: K.aksen, say: '', status: 'Membagi pekerjaan' }; K.grup.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
+    const s0 = susun(tUtama)[0], ST0 = s0 && ST[s0.state], tanya = ST0 && ST0[0] === 'tunggu' ? ST0[1] : ''; if (!tanya && bos.say === bos.tanya) bos.say = '';
+    Object.assign(bos, { name: d.utama ? utama : 'KOORDINATOR', tugas: tUtama, status: ST0 ? ST0[1] : 'Membagi pekerjaan', warna: ST0 ? ST0[2] : K.aksen, tanya }); if (tanya && bos.mode === 'duduk') ucap(bos, tanya, 2);
     segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
   /* ambil data tiap 3 detik selama kantor Claude terbuka dan terlihat (tidak memakai token Claude). Digambar ulang hanya kalau isinya berubah, atau tiap menit supaya tugas lama keluar. */
@@ -370,10 +373,11 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   $('.tv-ix').onclick = tutupInfo;
   function isiInfo(e) {
     const [nm, st, ds, bt] = [info.querySelector('b'), info.querySelector('em'), info.querySelector('p'), info.querySelector('.tv-ib')]; bt.textContent = ''; nm.textContent = e.name;
-    if (claude) { st.textContent = e.status; st.style.background = e.warna; st.style.color = e.jenis === 'bos' && K.id === 'duet' ? '#fff' : ''; const url = aman(cData && cData.proyek);
+    if (claude) { st.textContent = e.status; st.style.background = e.warna; st.style.color = e.warna === KANTOR.duet.aksen ? '#fff' : ''; const url = aman(cData && cData.proyek);
       const taut = (kelas, href) => { const a = document.createElement(href ? 'a' : 'div'); a.className = kelas; if (href) { a.target = '_blank'; a.rel = 'noopener'; a.href = href; } return a; };
-      if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di ' + K.chat + ', lalu membagikannya ke ' + (K.id === 'duet' ? 'tiap channel.' : 'karyawan.'); if (url) { const a = taut('btn pri', url); a.textContent = K.buka; bt.append(a); } }
-      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', K.tautan(q)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j); if (q.langkah && q.state === 'working') { const l = document.createElement('em'); l.textContent = q.langkah; a.append(l); } a.append(k); bt.append(a); } } }
+      if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di ' + (K.id === 'duet' && cData && cData.utama ? 'channel ini' : K.chat) + ', lalu membagikannya ke ' + (K.id === 'duet' ? 'tiap channel.' : 'karyawan.'); const u = (K.id === 'duet' && cData && cData.utama && K.tautan({ peran: cData.utama })) || url; if (u) { const a = taut('btn pri', u); a.textContent = K.buka; bt.append(a); } }
+      else ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : '';
+      for (const q of e.tugas) { const a = taut('tv-tugas', K.tautan(q)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j); if (q.langkah && q.state === 'working') { const l = document.createElement('em'); l.textContent = q.langkah; a.append(l); } a.append(k); bt.append(a); } }
     else { st.textContent = e.w && (!e.mode || e.mode === 'desk') ? 'Kerja' : e.mode === 'break' ? 'Istirahat' : 'Santai'; st.style.background = e.w ? '#22b866' : '#ffb020'; ds.textContent = e.say || e.task || 'Belum ada tugas.'; if (e.role === 'MANAGER') { const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Lihat laporan'; b.onclick = () => openRep(false); bt.append(b); } }
   }
   function bukaInfo(e) {
