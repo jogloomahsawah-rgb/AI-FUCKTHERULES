@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>FVCKTHERULES AI OFFICE (admin)</title>
+<meta name="robots" content="noindex,nofollow"><meta name="description" content="Kantor AI FVCKTHERULES, khusus admin.">
+<meta name="theme-color" content="#c3effd">
+<link rel="icon" href="favicon.png"><link rel="apple-touch-icon" href="favicon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Gaegu:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=20261225a">
+</head>
+<body>
+<canvas id="game" aria-label="Toko FVCKTHERULES"></canvas>
+
+<!-- HUD -->
+<div id="hud" hidden>
+  <div class="hud-top">
+    <button class="hb" id="bMenu" aria-label="Menu">☰</button>
+    <button class="hb" id="bCatalog">KATALOG</button>
+    <button class="hb" id="bKasir">KASIR ▸</button>
+    <span class="grow"></span>
+    <button class="hb" id="bKantor" aria-haspopup="true" aria-expanded="false" aria-controls="kantorMenu" aria-label="Pilih kantor, sekarang Default"><span id="kantorIk"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#2f9c95" d="M2.5 9 10 3l7.5 6v8h-15z"/><path fill="#fffdf3" d="M8.2 11.5h3.6V17H8.2z"/></svg></span><span id="kantorNm">Default</span></button>
+    <button class="hb" id="bPhone" aria-label="Buka HP AI">📱</button>
+    <button class="hb" id="bView" aria-label="Ganti sudut pandang">TPV</button>
+    <button class="hb" id="bMute" aria-label="Suara">🔊</button>
+    <button class="hb" id="bCart">TAS <b id="cartN">0</b></button>
+  </div>
+  <div id="kantorMenu" role="group" aria-label="Pilih kantor" hidden>
+    <button data-kantor="biasa" aria-pressed="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#2f9c95" d="M2.5 9 10 3l7.5 6v8h-15z"/><path fill="#fffdf3" d="M8.2 11.5h3.6V17H8.2z"/></svg><span><b>Default</b><small>Karyawan AI toko</small></span></button>
+    <button data-kantor="claude" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#d97757" d="M4 4h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-1v2h-3v-2H8v2H5v-2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path fill="#1c1210" d="M6.3 7.2h1.8v4H6.3zM11.9 7.2h1.8v4h-1.8z"/></svg><span><b>Claude</b><small>Tugas di proyek Claude</small></span></button>
+    <button data-kantor="duet" aria-pressed="false"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="#5b4bd6" d="M2.6 18a7.4 5.6 0 0 1 14.8 0z"/><circle cx="10" cy="8.2" r="5.6" fill="#f2c9a0"/><path fill="#3b2a1e" d="M4.2 8a5.8 5.8 0 0 1 11.6 0C13 7.6 11.4 6.6 10.4 5.4 9 7 6.800 7.800 4.200 8z"/><circle cx="8" cy="9.300" r=".95" fill="#1a1a1a"/><circle cx="12" cy="9.300" r=".95" fill="#1a1a1a"/></svg><span><b>Duet</b><small>Tugas di channel Duet</small></span></button>
+  </div>
+  <div id="prompt" hidden></div>
+  <div id="toast" hidden></div>
+  <div id="touch">
+    <div id="joy"><div id="knob"></div></div>
+    <button id="bAct">E</button>
+  </div>
+</div>
+
+<!-- INTRO -->
+<section id="intro" class="screen">
+  <div class="intro-in">
+    <img class="brand-logo" src="logo.png" alt="Logo FvcktheRules" width="132" height="190">
+    <h1 class="wm">fvcktherules<i>store</i></h1>
+    <div class="tag">soccer culture · street attitude</div>
+    <div class="btns">
+      <button class="btn pri" id="bPlay">PLAY</button>
+      <button class="btn" id="bQuick">KATALOG CEPAT</button>
+      <button class="btn" id="bHow">HOW TO PLAY</button>
+      
+    </div>
+    <div class="load" id="loadState"><i></i><span>Memuat katalog…</span></div>
+    <div class="born">born to disobey</div>
+  </div>
+</section>
+
+<!-- PANEL (katalog / produk / tas / checkout / kasir) -->
+<div id="panel" class="screen" hidden>
+  <div class="sheet" role="dialog" aria-modal="true">
+    <div class="sheet-bar">
+      <button class="x" id="pBack" hidden>‹ KEMBALI</button>
+      <img class="sb-logo" src="logo.png" alt=""><span id="pTitle"></span>
+      <button class="x" id="pClose" aria-label="Tutup">✕</button>
+    </div>
+    <div id="pBody" class="sheet-body"></div>
+  </div>
+</div>
+
+<script type="module">import { mountGate } from './aichat.js?v=2'; mountGate();</script>
+<script type="module" src="game.js?v=20261225a"></script>
+</body>
+</html>
