@@ -677,6 +677,37 @@ async function statusBody(e) {
   MEMO = { t: Date.now(), v }; return v;
 }
 
+/* ===== ringkasan pesanan untuk laporan harian Claude =====
+   Sekali sejam: menghitung pesanan per hari (WIB) x status x produk, lalu menyimpan ANGKANYA saja ke D1 (tabel pesanan_harian).
+   Firestore hanya diminta mengirim status, createdAt, produk, dan sumber. Nama, WA, email, alamat, dan kode pesanan tidak pernah diambil di sini.
+   Tabel ini tidak dibuka lewat rute mana pun. Tidak memakai AI. Mematikan: RINGKAS_PESANAN = "mati" di wrangler.toml. */
+function hitungPesanan(os) {
+  const m = {};
+  for (const o of os) {
+    const t = Date.parse(o.createdAt); if (!t) continue;
+    const hari = new Date(t + 7 * 36e5).toISOString().slice(0, 10), status = String(o.status || 'pending').toLowerCase().slice(0, 20), sumber = String(o.sumber || 'web').slice(0, 20);
+    const item = Array.isArray(o.produk) ? o.produk.map(p => p?.nama) : [o.produk], pcs = {};
+    for (const n of item) { const k = String(n || 'tanpa nama').trim().slice(0, 80); pcs[k] = (pcs[k] || 0) + 1; }
+    for (const [produk, n] of Object.entries(pcs)) {   // satu pesanan berisi dua produk = satu baris per produk
+      const r = m[[hari, status, sumber, produk].join('|')] ??= { hari, status, sumber, produk, pesanan: 0, pcs: 0 }; r.pesanan++; r.pcs += n;
+    }
+  }
+  return Object.values(m);
+}
+async function ringkasPesanan(e) {
+  const D = e.CLAUDE_DB; if (!D || !e.FIREBASE_SA || e.RINGKAS_PESANAN === 'mati') return;
+  const r = await fetch(`${FS(e)}:runQuery`, { method: 'POST', headers: { Authorization: 'Bearer ' + await saToken(e), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ structuredQuery: { select: { fields: ['status', 'createdAt', 'produk', 'sumber'].map(fieldPath => ({ fieldPath })) }, from: [{ collectionId: 'orders' }], orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }], limit: 500 } }) });
+  if (!r.ok) throw new Error('query orders ' + r.status);
+  const baris = hitungPesanan((await r.json()).filter(x => x.document).map(x => fromDoc(x.document)));
+  await D.batch([
+    D.prepare('CREATE TABLE IF NOT EXISTS pesanan_harian (hari TEXT, status TEXT, sumber TEXT, produk TEXT, pesanan INTEGER, pcs INTEGER, PRIMARY KEY (hari, status, sumber, produk))'),
+    D.prepare('DELETE FROM pesanan_harian'),
+    D.prepare("INSERT INTO pesanan_harian SELECT json_extract(value,'$.hari'), json_extract(value,'$.status'), json_extract(value,'$.sumber'), json_extract(value,'$.produk'), json_extract(value,'$.pesanan'), json_extract(value,'$.pcs') FROM json_each(?1)").bind(JSON.stringify(baris)),
+    D.prepare("INSERT INTO meta (k, v) VALUES ('pesanan_diperbarui', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(new Date().toISOString()),
+  ]);
+}
+
 export default {
   async fetch(req, e, ctx) {
     const origin = req.headers.get('Origin') || '', path = new URL(req.url).pathname;
@@ -778,5 +809,6 @@ export default {
       return r.error ? out(r, 502) : out(r);
     } catch (x) { return out({ error: x.message }, 500); }
   },
-  async scheduled(ev, e, ctx) { ctx.waitUntil(tick(e).catch(x => console.error('tick gagal', x.message))); },
+  async scheduled(ev, e, ctx) { ctx.waitUntil(tick(e).catch(x => console.error('tick gagal', x.message)));
+    if (new Date(ev.scheduledTime || Date.now()).getUTCMinutes() < 15) ctx.waitUntil(ringkasPesanan(e).catch(x => console.error('ringkas pesanan gagal', x.message))); },
 };
