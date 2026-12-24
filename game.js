@@ -1,4 +1,4 @@
-import { initTopView } from './topview.js?v=16';
+import { initTopView } from './topview.js?v=17';
 import { api as apiAI } from './aichat.js?v=2';
 import { S, initShop, bindUI, openCatalog, openProduct, openCart, openCheckout, openReceipt, hasReceipt, closePanel, panelOpen, cartCount, showRaw, getBannerText, rp, MAIN_ORIGIN, logout, esc } from './shop.js?v=20261032';
 import { initPhone } from './phone.js?v=20261110';
@@ -672,7 +672,7 @@ if (renderer) {
 /* ---------- alur layar ---------- */
 const howHTML = `<div class="note"><b>DESKTOP</b><br>WASD = jalan · geser mouse (tahan klik) / ← → = putar kamera · E = ambil baju / interaksi · V = ganti sudut pandang (orang ketiga/orang pertama) · ESC = tutup panel.</div>
 <div class="note"><b>MOBILE</b><br>Joystick kiri bawah = jalan · geser layar = putar kamera · tombol E (atau tap tulisan "TAP …") = interaksi · tombol TPV/FPV di atas = ganti sudut pandang.</div>
-<div class="note"><b>KANTOR ADMIN</b><br>Jalan ke OFFICE lewat pintu di sisi kanan toko, ikuti jalan desa sebentar sampai gapura villa. Isinya enam paviliun (MANAGER, OPERASIONAL, MARKETING dengan creative, konten IG, dan pemasaran, DEVELOPMENT, RAPAT, KEUANGAN dengan papan grafik hidup) mengelilingi PLAZA terbuka, ditambah KOLAM RENANG, BAR, LOUNGE, RUMAH VILLA, TAMAN, LAPANGAN futsal, dan PANTAI di sisi timur. Tombol CLAUDE membuka kantor Claude: tiap karakter adalah satu thread di proyek Claude (di meja = sedang kerja, di plaza = menunggu kamu, santai = selesai). Animasinya bisa dimatikan. Agen jalan kaki untuk saling lapor, dan istirahat ke tempat santai. Tombol TPV / FPV / ATAS mengganti sudut pandang: ATAS = peta kantor (geser untuk memutar, cubit untuk zoom). Chat AI ada di aplikasi AI di dalam HP. Ini bukan web pelanggan, tidak ada fitur belanja.</div>
+<div class="note"><b>KANTOR ADMIN</b><br>Jalan ke OFFICE lewat pintu di sisi kanan toko, ikuti jalan desa sebentar sampai gapura villa. Isinya enam paviliun (MANAGER, OPERASIONAL, MARKETING dengan creative, konten IG, dan pemasaran, DEVELOPMENT, RAPAT, KEUANGAN dengan papan grafik hidup) mengelilingi PLAZA terbuka, ditambah KOLAM RENANG, BAR, LOUNGE, RUMAH VILLA, TAMAN, LAPANGAN futsal, dan PANTAI di sisi timur. Tombol CLAUDE membuka kantor Claude: tiap karakter adalah satu thread di proyek Claude (tugas baru dibagi di RAPAT, di meja = sedang kerja, di plaza = menunggu kamu, santai = selesai). Animasinya bisa dimatikan. Agen jalan kaki untuk saling lapor, dan istirahat ke tempat santai. Tombol TPV / FPV / ATAS mengganti sudut pandang: ATAS = peta kantor (geser untuk memutar, cubit untuk zoom). Chat AI ada di aplikasi AI di dalam HP. Ini bukan web pelanggan, tidak ada fitur belanja.</div>
 <div class="note">Aksesoris ada di <b>meja AKSESORIS</b> (dinding kiri, di samping kaca). Dekati meja lalu tekan E. Aksesoris juga ada di KATALOG → chip AKSESORIS.</div>
 <div class="note">Coba tendang bola di lantai. Cari papan drop di dinding belakang.</div>`;
 function play() {

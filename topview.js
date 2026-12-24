@@ -164,9 +164,12 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   /* ---------- MODE CLAUDE: satu karakter per PERAN, tiap peran memegang satu atau beberapa thread ---------- */
   const ST = { working: ['kerja', 'Sedang kerja', '#22b866'], blocked: ['tunggu', 'Nunggu kamu', '#ff8a1f'], review_ready: ['tunggu', 'Siap kamu cek', '#ff8a1f'], done: ['santai', 'Selesai', '#5b9cff'], failed: ['santai', 'Gagal', '#e8433a'], stopped: ['santai', 'Berhenti', '#8a8a8a'] };
   const dekat = (x, z) => ['PN', 'PS', 'PW', 'PE'].map(n => NODES[n]).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0], PLZ = [37, 1.6];
+  /* ruang rapat: 3 kursi untuk karyawan yang diberi tugas, koordinator berdiri di ujung timur meja */
+  const RPT = (() => { const r = ROOMS.find(q => q.name === 'RAPAT'), d = DOORS.find(q => q.name === 'RAPAT'), x = (r.x1 + r.x2) / 2, z = (r.z1 + r.z2) / 2, pintu = [[d.x, r.z1 + .28], NODES.SR]; return { x, z, pintu, bos: [[x + 1.75, z], [x + 1.75, r.z1 + .28], ...pintu] }; })();
   const TEMPAT = {
     kerja: DESKS.slice(1).map(L => ({ x: L.seat[0], z: L.seat[1], ry: 0, pose: 'type', L, ex: [L.seat, ...L.exit] })),
     tunggu: Array.from({ length: 14 }, (_, i) => { const a = i * 2.6928 + (i < 7 ? .4 : .85), R = i < 7 ? 3 : 4.6, x = PLZ[0] + Math.cos(a) * R * 1.25, z = PLZ[1] + Math.sin(a) * R * .95; return { x, z, ry: Math.atan2(-Math.cos(a), -Math.sin(a)), pose: 'lambai', ex: [[x, z], dekat(x, z)] }; }),
+    rapat: [[-.6, -.98, PI, [[-1.2, -.98]]], [-.6, .98, 0, [[-1.75, .8], [-1.75, -1.2]]], [.6, -.98, PI, [[.6, -1.42]]]].map(([a, b, ry, lewat]) => ({ x: RPT.x + a, z: RPT.z + b, ry, pose: 'sit', rapat: true, ex: [[RPT.x + a, RPT.z + b], ...lewat.map(([p, q]) => [RPT.x + p, RPT.z + q]), ...RPT.pintu] })),
     santai: LEISURE.filter(q => !q.rokok).map(q => ({ ...q, ex: exSpot(q) })),
   };
   /* peran ditebak dari judul thread di sini (tanpa AI, nol token), kecuali thread mengirim perannya sendiri. Urutan menentukan. */
@@ -179,25 +182,26 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
   /* ---- transisi, dipicu perubahan status yang nyata (jalan di browser, tanpa token) ----
-     tugas baru : koordinator jalan ke karyawan, memberi tugas, lalu karyawan jalan ke meja. Paling banyak 3 antre; sisanya langsung ke meja.
+     tugas baru : koordinator dan karyawan jalan ke RUANG RAPAT, tugas dibagi satu per satu di sana, lalu karyawan jalan ke meja. Paling banyak 3 (jumlah kursi); sisanya langsung ke meja.
      selesai    : karyawan berdiri, jalan ke plaza, lalu santai. Karyawan baru masuk dari gapura, yang keluar jalan ke gapura. */
   let antre = [], pulang = [], pernah = false; const GAPURA = NODES.ENT, ucap = (e, teks, dtk) => { e.say = teks; e.sayT = dtk; };
-  const berhenti = ex => { const [a, b] = ex; if (!b) return ex; const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, k = Math.min(1, 1.5 / d); return [[a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k], ...ex.slice(1)]; };   // titik berdiri di depan karyawan
   const pergiKe = (e, dari, ke) => { e.path = joinPath(dari, ke); e.pi = 1; if (e.path.length < 2) e.path.push(ke[0]); };
   const lepas = c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } hapusLabel(c); }, hilang = c => { buang(c.fig); gClaude.remove(c.fig.g); };
   const keMeja = c => { c.tahan = 0; const s = kosong('kerja') || kosong('tunggu'); if (s && !(c.s && c.s.L)) tempati(c, s); };
-  function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.ex = [bos.L.seat, ...bos.L.exit]; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
+  function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
   function rapikan() { antre = []; pulang.forEach(hilang); pulang = []; CL.forEach(c => { c.say = ''; if (c.tahan) keMeja(c); }); bosDuduk(); }   // animasi dimatikan: semua langsung di tempatnya
   function stepBos(dt, t) {
-    const f = bos.fig, kerja = CL.some(c => c.jenis === 'kerja' && !c.tahan), sah = c => c && CL.includes(c) && c.jenis === 'kerja';
-    if (bos.mode === 'duduk' || bos.mode === 'pulang') { while (antre.length && !sah(antre[0])) antre.shift(); if (antre.length && !(bos.mode === 'pulang' && bos.pi < 2)) { const c = antre.shift(); bos.c = c; bos.ke = berhenti(c.s.ex); if (bos.mode === 'pulang') { const p = f.g.position, n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; bos.ex = [[p.x, p.z], n]; } pergiKe(bos, bos.ex, bos.ke); bos.mode = 'pergi'; } }
+    const f = bos.fig, kerja = CL.some(c => c.jenis === 'kerja' && !c.tahan), sah = c => c && CL.includes(c) && c.jenis === 'kerja' && c.s && c.s.rapat; antre = antre.filter(sah);
+    if (antre.length && bos.mode === 'duduk') { pergiKe(bos, [bos.L.seat, ...bos.L.exit], RPT.bos); bos.mode = 'pergi'; }
+    else if (antre.length && bos.mode === 'pulang' && bos.pi >= RPT.bos.length && bos.pi < bos.path.length - bos.L.exit.length) { const p = f.g.position, n = bos.path[bos.pi]; pergiKe(bos, [[p.x, p.z], n], RPT.bos); bos.mode = 'pergi'; }   // baru di jalan: balik ke ruang rapat
     if (bos.mode === 'duduk') { turn(f, 0, dt); pose(f, kerja ? 'type' : 'sit', dt, t); layar(bos.L, kerja); return; }
-    layar(bos.L, false); const c = bos.c;
-    if (bos.mode === 'pergi') { if (jalan(bos, f, 4.6, dt, t)) { bos.ex = bos.ke; bos.mode = 'bicara'; bos.T = -1; } return; }
+    layar(bos.L, false);
+    if (bos.mode === 'pergi') { if (jalan(bos, f, 4.6, dt, t)) { bos.mode = 'bicara'; bos.c = null; } return; }
     if (bos.mode === 'bicara') {
-      if (!sah(c)) bos.T = 99; else { const p = c.fig.g.position, b = f.g.position; turn(f, Math.atan2(-(p.x - b.x), -(p.z - b.z)), dt); pose(f, 'stand', dt, t); if (c.path) return;   // tunggu karyawan sampai dulu
-        if (bos.T < 0) { bos.T = 0; ucap(bos, 'Tugas baru: ' + (c.tugas[0].judul || ''), 3); } const T0 = bos.T; bos.T += dt; if (T0 < 1.6 && bos.T >= 1.6) ucap(c, 'Siap, kukerjakan!', 3); }
-      if (bos.T > 3) { if (sah(c)) keMeja(c); bos.c = null; pergiKe(bos, bos.ex, [bos.L.seat, ...bos.L.exit]); bos.mode = 'pulang'; } return; }
+      if (bos.c && !sah(bos.c)) { bos.c = null; bos.say = ''; } if (!bos.c && antre.length) { bos.c = antre.find(c => !c.path) || null; bos.T = 0; if (bos.c) ucap(bos, 'Tugas baru: ' + bos.c.arahan, 3); }   // yang sudah duduk dapat giliran dulu
+      const c = bos.c, q = c ? c.fig.g.position : { x: RPT.x, z: RPT.z }; turn(f, Math.atan2(-(q.x - f.g.position.x), -(q.z - f.g.position.z)), dt); pose(f, 'stand', dt, t);
+      if (c) { const T0 = bos.T; bos.T += dt; if (T0 < 1.6 && bos.T >= 1.6) ucap(c, 'Siap, kukerjakan!', 3); if (bos.T > 3) { antre = antre.filter(z => z !== c); bos.c = null; keMeja(c); } }
+      else if (!antre.length) { pergiKe(bos, RPT.bos, [bos.L.seat, ...bos.L.exit]); bos.mode = 'pulang'; } return; }
     if (jalan(bos, f, 3.4, dt, t)) bosDuduk();
   }
   function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
@@ -209,7 +213,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: p, name: p, say: '', fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
       const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis, lama = c.kerjaan, kini2 = tugas.filter(q => q.state === 'working').map(q => q.id); Object.assign(c, { tugas, jenis, status: teks, warna, kerjaan: kini2 });
       if (baru && halus) { c.s = { x: GAPURA[0], z: GAPURA[1], ry: 0, pose: 'stand', ex: [GAPURA] }; c.fig.g.position.set(GAPURA[0], 0, GAPURA[1]); }   // karyawan baru datang dari gapura
-      if (halus && jenis === 'kerja' && !c.tahan && antre.length < 3 && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { if (baru) { const s = kosong('tunggu'); if (s) tempati(c, s); } c.tahan = 45; antre.push(c); continue; }
+      if (halus && jenis === 'kerja' && !c.tahan && kosong('rapat') && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { const q = tugas.find(q => q.state === 'working' && !(lama || []).includes(q.id)) || tugas[0]; c.arahan = q.judul || ''; tempati(c, kosong('rapat')); c.tahan = 45; antre = antre.filter(q => q !== c); antre.push(c); continue; }
       if (!ganti && c.s) continue; c.tahan = 0; if (halus && !baru) { const st = tugas[0].state; if (st === 'done') ucap(c, 'Selesai!', 6); else if (st === 'failed') ucap(c, 'Ada kendala', 6); else if (jenis === 'tunggu') ucap(c, teks, 6); }
       const s = (halus && jenis === 'santai' && !baru && kosong('tunggu')) || kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
     if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
@@ -257,8 +261,8 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   function stepClaude(dt, t) {
     const jln = CL.filter(c => c.path).length; [bos, ...CL].forEach(c => { if (c && c.say && (c.sayT -= dt) <= 0) c.say = ''; });
     CL.forEach(c => { const f = c.fig, s = c.s; if (!s) return; if (c.path) { if (jalan(c, f, 2.8, dt, t)) { c.path = null; bawa(f, s); } return; }
-      const diajak = bos && bos.mode === 'bicara' && bos.c === c && !s.L; if (c.tahan && (c.tahan -= dt) <= 0) { antre = antre.filter(q => q !== c); if (bos.c !== c) return keMeja(c); c.tahan = .1; }
-      turn(f, diajak ? Math.atan2(-(bos.fig.g.position.x - s.x), -(bos.fig.g.position.z - s.z)) : s.ry, dt); pose(f, s.pose === 'lambai' && c.jenis !== 'tunggu' ? 'stand' : s.pose, dt, t); if (s.L) layar(s.L, true);
+      if (c.tahan && (c.tahan -= dt) <= 0) { antre = antre.filter(q => q !== c); if (bos.c !== c) return keMeja(c); c.tahan = .1; }
+      turn(f, s.ry, dt); pose(f, s.pose === 'lambai' && c.jenis !== 'tunggu' ? 'stand' : s.pose, dt, t); if (s.L) layar(s.L, true);
       if (c.jenis === 'santai') { c.dwell -= dt; if (c.dwell < 0) { const n = jln < 3 && kosong('santai'); if (n) tempati(c, n); else c.dwell = 8; } } });
     pulang = pulang.filter(c => { if (!jalan(c, c.fig, 2.8, dt, t)) return true; hilang(c); return false; });
     if (bos) stepBos(dt, t);
