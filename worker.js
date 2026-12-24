@@ -691,7 +691,7 @@ export default {
       /* Kantor Claude. D1: tabel thread (id, judul, state, aktif, peran, langkah) ditulis langsung oleh tiap thread Claude; tabel meta: proyek, mode, catatan.
          mode = seberapa sering thread melapor: mati | mulai (saat mulai + berhenti) | 10 | 5 (ditambah tiap sekian menit). catatan = nyala | mati, yang sudah dicatat di memori proyek Claude.
          Situs hanya membaca + mengganti mode, khusus admin. Membaca tidak memakai token Claude.
-         Kantor Duet (/duet) memakai cara yang sama dengan tabel sendiri: duet_thread (kolom kanal menggantikan peran), duet_meta, dan duet_kanal (nama, tautan, catatan per channel). Tidak menyentuh tabel Claude. */
+         Kantor Duet (/duet) memakai cara yang sama dengan tabel sendiri: duet_thread (kolom kanal menggantikan peran), duet_meta, dan duet_kanal (nama, tautan, catatan per channel). duet_meta 'utama' = nama channel kepala, yang tampil sebagai karakter utama. Tidak menyentuh tabel Claude. */
       if (path === '/claude' || path === '/claude/mode' || path === '/duet' || path === '/duet/mode') {
         const D = e.CLAUDE_DB; if (!D) return out({ error: 'Database belum dipasang' }, 503);
         const duet = path.startsWith('/duet'), tMeta = duet ? 'duet_meta' : 'meta';
@@ -705,7 +705,7 @@ export default {
             return out(duet ? { mode: m, kanal: await kanal() } : { mode: m, catatan: (await meta()).catatan || 'nyala' });
           }
           const [M, T, L] = await Promise.all([meta(), D.prepare(duet ? 'SELECT id, judul, state, aktif, kanal AS peran, langkah FROM duet_thread ORDER BY aktif DESC LIMIT 60' : 'SELECT id, judul, state, aktif, peran, langkah FROM thread ORDER BY aktif DESC LIMIT 60').all(), duet ? kanal() : null]);
-          return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', ...(duet ? { kanal: L } : { catatan: M.catatan || 'nyala' }), threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
+          return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', ...(duet ? { kanal: L, utama: M.utama || '' } : { catatan: M.catatan || 'nyala' }), threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
         } catch (x) { if (duet && /no such table/i.test(x.message)) return out({ error: 'tabel Duet belum dibuat' }, 503); throw x; }
       }
       // ---- v3: aplikasi HP admin. Semua lewat Worker + service account, jadi tidak bergantung pada rules Firestore. ----
