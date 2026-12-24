@@ -10,7 +10,7 @@ export class WebGLRenderer {
   setPixelRatio() {} getPixelRatio() { return 1; } clear() {} clearDepth() {} dispose() {} setClearColor() {} setRenderTarget() {} compile() {}
   setSize(w, h, st) { this.w = Math.max(1, Math.round(w * SS)); this.h = Math.max(1, Math.round(h * SS)); this.cv.width = this.w; this.cv.height = this.h; if (st !== false) { this.cv.style.width = w + 'px'; this.cv.style.height = h + 'px'; } this.im = null; }
   render(sc, cam) {
-    if (!this.cv.closest('#tv')) return; const now = performance.now(); if (now - this.last < this.jeda) return;
+    if (!this.cv.closest('#tv')) return; const now = performance.now(); clearTimeout(this.tm); if (now - this.last < this.jeda) { this.tm = setTimeout(() => this.render(sc, cam), 1300); return; }
     sc.updateMatrixWorld(); cam.updateMatrixWorld(); const W = this.w, H = this.h; if (!this.im) { this.im = this.cv.getContext('2d').createImageData(W, H); this.z = new Float32Array(W * H); }
     const px = this.im.data, zb = this.z, bg = sc.background, fog = sc.fog, br = bg ? enc(bg.r) : 0, bgn = bg ? enc(bg.g) : 0, bb = bg ? enc(bg.b) : 0; for (let i = 0; i < px.length; i += 4) { px[i] = br; px[i + 1] = bgn; px[i + 2] = bb; px[i + 3] = 255; } zb.fill(0);
     let hemi, sun; const L = []; const kum = o => { if (!o.visible) return; if (o.isHemisphereLight) hemi = o; else if (o.isDirectionalLight) sun = o; else if ((o.isMesh || o.isSprite) && o.material && o.material.visible !== false) L.push(o); o.children.forEach(kum); }; kum(sc);
