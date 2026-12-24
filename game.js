@@ -1,4 +1,4 @@
-import { initTopView } from './topview.js?v=17';
+import { initTopView } from './topview.js?v=18';
 import { api as apiAI } from './aichat.js?v=2';
 import { S, initShop, bindUI, openCatalog, openProduct, openCart, openCheckout, openReceipt, hasReceipt, closePanel, panelOpen, cartCount, showRaw, getBannerText, rp, MAIN_ORIGIN, logout, esc } from './shop.js?v=20261032';
 import { initPhone } from './phone.js?v=20261110';
@@ -413,7 +413,7 @@ function buildWorld() {
   FPH.visible = false;
   try { OFF = buildOffice({ THREE, scene, M, ctex, tm, T, bx, pln, makeHuman, animHuman, say, S, toast, getHangers: () => hangers, getSolids: () => solids, lightsQ, SPOTS, STATIC: STATIC_SOLIDS, openProduct, closePanel, CM }); } catch (e) { console.error('office gagal', e); OFF = null; }
   lightsQ.forEach(([l, mq]) => { l.visible = Q >= mq; if (l.userData.hi) l.intensity = Q >= 2 ? l.userData.hi : l.userData.lo; });
-  try { TV = initTopView({ THREE, getClaude: () => apiAI('/claude'), setMode: mode => apiAI('/claude/mode', { mode }), getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
+  try { TV = initTopView({ THREE, getClaude: () => apiAI('/claude'), setMode: mode => apiAI('/claude/mode', { mode }), getDuet: () => apiAI('/duet'), setModeDuet: mode => apiAI('/duet/mode', { mode }), getState: () => OFF && OFF.state(), getHangers: () => hangers, report: ai => (window.fvckOffice && window.fvckOffice.report) ? window.fvckOffice.report(ai) : Promise.resolve('Laporan belum tersedia.') }); } catch (e) { console.error('topview gagal', e); TV = null; }
   placeMirror(MIRI); bakeStatic();
 }
 function drawScreen() {
@@ -515,15 +515,19 @@ const VMS = ['tpv', 'fpv', 'atas']; let vm = localStorage.getItem('fvckgame.vm')
 let fp = vm === 'fpv', topv = vm === 'atas';
 const setVM = v => { vm = v; fp = v === 'fpv'; topv = v === 'atas'; localStorage.setItem('fvckgame.vm', v); $('#bView').textContent = v.toUpperCase(); };
 setVM(vm);
-/* tombol Claude: buka kantor Claude (tampilan atas), tekan lagi = kembali ke sudut pandang sebelumnya */
-let claudeOn = false, vmSebelum = vm;
-const setClaude = on => { if (on === claudeOn || !TV) return; claudeOn = on; if (on) vmSebelum = vm; setVM(on ? 'atas' : vmSebelum); if (on) localStorage.setItem('fvckgame.vm', vmSebelum); TV.setClaude(on); const b = $('#bClaude'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); $('#bView').hidden = on; };
-$('#bClaude').addEventListener('click', () => { setClaude(!claudeOn); beep('step'); });
-const nextVM = () => claudeOn ? setClaude(false) : setVM(VMS[(VMS.indexOf(vm) + 1) % 3]);
+/* tombol kantor: Default (karyawan AI toko), Claude, Duet. Claude dan Duet dibuka di tampilan atas; kembali ke Default = sudut pandang sebelumnya */
+let kantor = 'biasa', vmSebelum = vm; const kMenu = $('#kantorMenu'), kBtn = $('#bKantor');
+const bukaMenu = on => { kMenu.hidden = !on; kBtn.setAttribute('aria-expanded', String(on)); if (on) kMenu.style.left = Math.max(8, Math.min(kBtn.getBoundingClientRect().left, innerWidth - kMenu.offsetWidth - 8)) + 'px'; };
+const setKantor = k => { if (k === kantor || !TV) return; const on = k !== 'biasa', dari = kantor !== 'biasa'; kantor = k; if (on && !dari) vmSebelum = vm; setVM(on ? 'atas' : vmSebelum); if (on) localStorage.setItem('fvckgame.vm', vmSebelum); TV.setKantor(k); $('#bView').hidden = on;
+  kMenu.querySelectorAll('button').forEach(b => { const s = b.dataset.kantor === k; b.setAttribute('aria-pressed', String(s)); if (!s) return; const nm = b.querySelector('b').textContent; $('#kantorNm').textContent = nm; $('#kantorIk').replaceChildren(b.querySelector('svg').cloneNode(true)); kBtn.setAttribute('aria-label', 'Pilih kantor, sekarang ' + nm); }); kBtn.dataset.kantor = k; };
+kBtn.addEventListener('click', () => { bukaMenu(kMenu.hidden); beep('step'); });
+kMenu.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; bukaMenu(false); setKantor(b.dataset.kantor); beep('step'); });
+addEventListener('pointerdown', e => { if (!kMenu.hidden && !kMenu.contains(e.target) && !kBtn.contains(e.target)) bukaMenu(false); }, true);
+const nextVM = () => kantor !== 'biasa' ? setKantor('biasa') : setVM(VMS[(VMS.indexOf(vm) + 1) % 3]);
 $('#bView').addEventListener('click', () => { nextVM(); beep('step'); });
 addEventListener('keydown', e => { if (!paused && (e.key === 'v' || e.key === 'V')) nextVM(); });
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if (phone.isOpen()) phone.close(); else if ($('#say')) closeSay(); else if (panelOpen()) closePanel(); return; }
+  if (e.key === 'Escape') { if (!kMenu.hidden) { bukaMenu(false); kBtn.focus(); } else if (phone.isOpen()) phone.close(); else if ($('#say')) closeSay(); else if (panelOpen()) closePanel(); return; }
   if ((e.key === 'p' || e.key === 'P') && started && !panelOpen() && !$('#say')) { phone.toggle(); return; }
   if (paused) return; const k = e.key.toLowerCase();
   if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault();
