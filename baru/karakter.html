@@ -36,15 +36,15 @@ const h=new THREE.HemisphereLight(0xfaf4ff,0xc9bfd6,1.75), sun=new THREE.Directi
       if (!bos && i % 3 === 0) { [-1, 1].forEach(q => [[0, .15], [0, -.15]].forEach(([x, y]) => k.box(.3, .03, .03, 0x1a1a1a, q * .17 + x, 1.65 + y, -.485, f))); [-.32, -.03, .03, .32].forEach(x => k.box(.03, .3, .03, 0x1a1a1a, x, 1.65, -.485, f)); }   // kacamata
       /* rambut / penutup kepala */
       const topi = (cl, z = .07) => k.ball(.53, cl, 0, 1.83, z, { dt: 3, sy: .74, ao: 0 });
-      if (gaya === 4) { const j = KAIN[(i >> 3) % 3]; k.ball(.56, j, 0, 1.63, .095, { dt: 3, ao: 0 }).ball(.43, j, 0, 1.13, .02, { dt: 2, sy: .42, ao: 0 }); }   // hijab
-      else if (gaya === 5) { const j = [0xe8433a, 0x2b2f3a, 0x27a67a][(i >> 3) % 3]; k.box(.84, .3, .2, h, 0, 1.6, .36, { r: .08, ao: 0 }); topi(j).box(.52, .05, .36, j, 0, 1.84, -.56, { r: .02, ao: 0 }).ball(.05, 0xffffff, 0, 2.23, .07, a0); }   // topi
+      if (gaya === 4) { const j = KAIN[(i >> 3) % 3]; k.ball(.555, j, 0, 1.66, .2, { dt: 3, ao: 0 }).ball(.43, j, 0, 1.13, .02, { dt: 2, sy: .42, ao: 0 }); }   // hijab
+      else if (gaya === 5) { const j = [0xe8433a, 0x2b2f3a, 0x27a67a][(i >> 3) % 3]; k.box(.84, .3, .2, h, 0, 1.6, .36, { r: .08, ao: 0 }); topi(j, .1).box(.5, .05, .26, j, 0, 1.93, -.5, { r: .02, ao: 0 }).ball(.05, 0xffffff, 0, 2.23, .1, a0); }   // topi
       else { topi(h);
         if (gaya === 0) k.box(.5, .13, .2, h, .06, 1.95, -.33, { r: .05, ao: 0, rz: -.12 });
         else if (gaya === 1) k.ball(.19, h, 0, 2.27, .1, { dt: 2, ao: 0 }).cyl(.12, .12, .06, 0xffca1f, 0, 2.17, .09, a0);
         else if (gaya === 2) for (let a = 0; a < 11; a++) k.ball(.17, h, Math.cos(a * .5712) * .42, 1.98 + (a % 2) * .09, .08 + Math.sin(a * .5712) * .4, { ao: 0 }); 
         else if (gaya === 3) k.box(1, .78, .34, h, 0, 1.44, .3, { r: .12, ao: 0 }); 
         else if (gaya === 6) k.ball(.13, 0xff5fa2, 0, 1.92, .55, { dt: 2, ao: 0 }).ball(.19, h, 0, 1.68, .66, { dt: 2, sy: 1.6, ao: 0 });
-        else for (let a = 0; a < 5; a++) k.cyl(0, .12, .3, h, (a - 2) * .16, 2.24 - Math.abs(a - 2) * .05, -.04, { ao: 0, seg: 7, rz: -(a - 2) * .22 }); }
+        else for (let a = 0; a < 5; a++) k.cyl(0, .15, .4, h, (a - 2) * .19, 2.28 - Math.abs(a - 2) * .07, .02 + (a % 2) * .16, { ao: 0, seg: 7, rz: -(a - 2) * .26 }); }
       if (bos) k.box(1.06, .06, .1, 0x33363b, 0, 1.98, .02, { r: .02, ao: 0, rz: 0 }).box(.1, .24, .22, 0x5b4bd6, -.52, 1.64, 0, a0).box(.1, .24, .22, 0x5b4bd6, .52, 1.64, 0, a0).box(.05, .05, .4, 0x33363b, -.5, 1.48, -.22, f).ball(.05, 0x33363b, -.42, 1.46, -.44, a0); },   // headset
     kaki: k => k.box(.25, .36, .28, CLN[i % 4], 0, -.16, 0, { r: .06 }).box(.28, .17, .44, bos ? 0x1a1a1a : [0xffffff, 0xff6b5e, 0xffca1f, 0x2b2f3a][(i + 1) % 4], 0, -.43, -.07, { r: .06 }),
     tangan: k => k.box(.19, .34, .22, bos ? 0x26324a : BAJU[i % 8], 0, -.12, 0, { r: .06 }).ball(.115, KULIT[(i * 3 + 1) % 4], 0, -.38, 0, { dt: 2, ao: 0 }) });
