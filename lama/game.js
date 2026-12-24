@@ -32,7 +32,7 @@ const closeSay = () => { const d = $('#say'); if (d) d.remove(); };
 /* ================= RENDERER Three.js (CDN, versi dipin) ================= */
 const keys = {}; let jx = 0, jy = 0;
 let THREE = null;
-for (const u of ['https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js', 'https://unpkg.com/three@0.160.0/build/three.module.min.js']) {
+for (const u of ['./three-uji.js', 'https://unpkg.com/three@0.160.0/build/three.module.min.js']) {
   try { THREE = await import(u); break; } catch (e) { console.warn('three gagal dimuat dari', u, e); }
 }
 const MOBILE = matchMedia('(pointer:coarse)').matches, DPR = Math.min(devicePixelRatio || 1, 3);
