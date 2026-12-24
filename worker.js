@@ -65,7 +65,7 @@ async function admin(e, tok) {
   return u && u.emailVerified && e.ADMIN_EMAILS.split(',').includes(u.email) ? u.email : null;
 }
 
-// Khusus GET /claude yang dibaca tiap beberapa detik: hasil cek admin diingat 5 menit supaya tidak bertanya ke Google terus.
+// Khusus GET /claude dan /duet yang dibaca tiap beberapa detik: hasil cek admin diingat 5 menit supaya tidak bertanya ke Google terus.
 const INGAT = new Map();
 async function adminIngat(e, tok) {
   const c = INGAT.get(tok); if (c && c.sampai > Date.now()) return c.em;
@@ -685,22 +685,28 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (path === '/status' && req.method === 'GET') return out(await statusBody(e));                         // publik, aman
-      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' ? adminIngat : admin)(e, tok);
+      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' || path === '/duet' ? adminIngat : admin)(e, tok);
       if (!em) return out({ error: 'Bukan admin' }, 403);
       if (path === '/me' && req.method === 'GET') return out({ ok: true, email: em, penyedia: { gemini: has(e, 'gemini'), groq: has(e, 'groq'), bansos: has(e, 'bansos'), cfai: has(e, 'cfai') }, sa: !!e.FIREBASE_SA, keuangan: !!e.FIREBASE_SA_KEUANGAN, aksi_otomatis: Object.keys(EXEC) });   // gerbang kantor (aichat.js) + cek koneksi
       /* Kantor Claude. D1: tabel thread (id, judul, state, aktif, peran, langkah) ditulis langsung oleh tiap thread Claude; tabel meta: proyek, mode, catatan.
          mode = seberapa sering thread melapor: mati | mulai (saat mulai + berhenti) | 10 | 5 (ditambah tiap sekian menit). catatan = nyala | mati, yang sudah dicatat di memori proyek Claude.
-         Situs hanya membaca + mengganti mode, khusus admin. Membaca tidak memakai token Claude. */
-      if (path === '/claude' || path === '/claude/mode') {
+         Situs hanya membaca + mengganti mode, khusus admin. Membaca tidak memakai token Claude.
+         Kantor Duet (/duet) memakai cara yang sama dengan tabel sendiri: duet_thread (kolom kanal menggantikan peran), duet_meta, dan duet_kanal (nama, tautan, catatan per channel). Tidak menyentuh tabel Claude. */
+      if (path === '/claude' || path === '/claude/mode' || path === '/duet' || path === '/duet/mode') {
         const D = e.CLAUDE_DB; if (!D) return out({ error: 'Database belum dipasang' }, 503);
-        const meta = async () => Object.fromEntries((await D.prepare('SELECT k, v FROM meta').all()).results.map(r => [r.k, r.v]));
-        if (path === '/claude/mode') {
-          if (req.method !== 'POST') return out({ error: 'POST saja' }, 405); const m = String((await req.json().catch(() => ({}))).mode || '');
-          if (!['mati', 'mulai', '10', '5'].includes(m)) return out({ error: 'Mode tidak dikenal' }, 400);
-          await D.prepare("INSERT INTO meta (k, v) VALUES ('mode', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(m).run(); return out({ mode: m, catatan: (await meta()).catatan || 'nyala' });
-        }
-        const [M, T] = await Promise.all([meta(), D.prepare('SELECT id, judul, state, aktif, peran, langkah FROM thread ORDER BY aktif DESC LIMIT 60').all()]);
-        return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', catatan: M.catatan || 'nyala', threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
+        const duet = path.startsWith('/duet'), tMeta = duet ? 'duet_meta' : 'meta';
+        const meta = async () => Object.fromEntries((await D.prepare(`SELECT k, v FROM ${tMeta}`).all()).results.map(r => [r.k, r.v]));
+        const kanal = async () => (await D.prepare('SELECT nama, tautan, catatan FROM duet_kanal ORDER BY nama').all()).results;
+        try {
+          if (path.endsWith('/mode')) {
+            if (req.method !== 'POST') return out({ error: 'POST saja' }, 405); const m = String((await req.json().catch(() => ({}))).mode || '');
+            if (!['mati', 'mulai', '10', '5'].includes(m)) return out({ error: 'Mode tidak dikenal' }, 400);
+            await D.prepare(`INSERT INTO ${tMeta} (k, v) VALUES ('mode', ?1) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(m).run();
+            return out(duet ? { mode: m, kanal: await kanal() } : { mode: m, catatan: (await meta()).catatan || 'nyala' });
+          }
+          const [M, T, L] = await Promise.all([meta(), D.prepare(duet ? 'SELECT id, judul, state, aktif, kanal AS peran, langkah FROM duet_thread ORDER BY aktif DESC LIMIT 60' : 'SELECT id, judul, state, aktif, peran, langkah FROM thread ORDER BY aktif DESC LIMIT 60').all(), duet ? kanal() : null]);
+          return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', ...(duet ? { kanal: L } : { catatan: M.catatan || 'nyala' }), threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
+        } catch (x) { if (duet && /no such table/i.test(x.message)) return out({ error: 'tabel Duet belum dibuat' }, 503); throw x; }
       }
       // ---- v3: aplikasi HP admin. Semua lewat Worker + service account, jadi tidak bergantung pada rules Firestore. ----
       if (['/ringkasan', '/agen', '/agen/jalankan', '/persetujuan', '/persetujuan/putuskan', '/draf', '/draf/status', '/laporan', '/laporan/buat', '/rutin', '/memori'].includes(path)) {

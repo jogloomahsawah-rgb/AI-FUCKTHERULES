@@ -3,6 +3,7 @@
 // Dua isi, satu tempat:
 //   mode BIASA  = karyawan AI toko (status dari office.js). Saat tidak ada kerjaan mereka jalan ke kolam / bar / pantai / dll.
 //   mode CLAUDE = karyawan per peran, memegang thread di proyek Claude (status dari Worker /claude): kerja = di meja, menunggu pemilik = di plaza, selesai = santai.
+//   mode DUET   = sama dengan mode CLAUDE, tapi satu orang kartun per channel Duet dan datanya terpisah (Worker /duet). Perbedaannya ada di daftar KANTOR.
 import { ROOMS, DOORS, AGENTS, CADANGAN, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE, ZONES, NODES, LANE, VX1, joinPath, OFFICE_X2, OZ1, OZ2 } from './layout.js?v=5';
 import { makeKit, buildVilla, waterTexture, LAUT } from './villa.js?v=1';
 
@@ -11,7 +12,7 @@ const KOMP = matchMedia('(hover:hover) and (pointer:fine)').matches;   // komput
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v)), PI = Math.PI;
 const jam = d => new Date(d).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' }).replace('.', ':');
 
-export function initTopView({ THREE, getState, getHangers, report, getClaude, setMode }) {
+export function initTopView({ THREE, getState, getHangers, report, getClaude, setMode, getDuet, setModeDuet }) {
   const wrap = document.createElement('div'); wrap.id = 'tv'; wrap.hidden = true;
   wrap.innerHTML = `<canvas></canvas><div class="tv-labels"></div><div class="tv-cards"></div>
   <div class="tv-cbar" hidden><div class="tv-ct"><b>Kantor Claude</b><small></small></div><button class="tv-cek" data-cek aria-label="Cek info terbaru sekarang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6"/></svg></button><button class="tv-lap" data-lap aria-haspopup="dialog"><span>Laporan</span><b>…</b></button><button class="tv-sw" data-anim role="switch" aria-checked="true"><span>Animasi</span><i></i></button></div>
@@ -30,11 +31,12 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   { const c = sun.shadow.camera; c.left = -52; c.right = 52; c.top = 30; c.bottom = -30; c.near = 10; c.far = 130; }
   sc.fog = new THREE.Fog(0xffffff, 170, 420); sc.background = new THREE.Color();
 
-  /* suasana: siang untuk kantor biasa, sore keemasan untuk kantor Claude */
+  /* suasana: siang untuk kantor biasa, sore keemasan untuk kantor Claude, pagi ungu muda untuk kantor Duet */
   const laut = new THREE.MeshBasicMaterial({ map: waterTexture(THREE, '#2fb4e0', .28) }), dangkal = new THREE.MeshBasicMaterial(), buih = new THREE.MeshBasicMaterial();
   laut.map.repeat.set(110, 110);
   const TEMA = {
     biasa: { sky: 0xbfeaf7, laut: 0xffffff, dangkal: 0x7fdcec, buih: 0xe9fbfb, hs: 0xffffff, hg: 0xd9cfae, hi: 1.75, sc: 0xfff1d6, si: 2.0, sp: [14, 46, 30] },
+    duet: { sky: 0xdcd8fb, laut: 0xd9d4f2, dangkal: 0x9ed6e6, buih: 0xf7f3ff, hs: 0xfaf4ff, hg: 0xc9bfd6, hi: 1.75, sc: 0xffe6cf, si: 2.0, sp: [-16, 38, 30] },
     claude: { sky: 0xffd9b8, laut: 0xe9c9c4, dangkal: 0x9fd2cf, buih: 0xfff0dd, hs: 0xffe6d2, hg: 0xd8a98a, hi: 1.7, sc: 0xffc58a, si: 2.1, sp: [2, 30, 30] },
   };
 
@@ -114,6 +116,35 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       if (bos) k.box(.7, .1, .5, 0xffca1f, 0, 1.34, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, -.26, 1.46, 0, { ao: 0 }).box(.14, .3, .14, 0xffca1f, 0, 1.5, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, .26, 1.46, 0, { ao: 0 });
       else if (i % 4 === 0) k.box(.86, .2, .6, c, 0, 1.36, 0, { r: .08, ao: 0 }).box(.7, .06, .3, c, 0, 1.3, -.42, { ao: 0 }); else if (i % 4 === 1) k.box(1.08, .16, .74, c, 0, .6, 0, { ao: 0 }).box(.18, .34, .1, c, .3, .44, -.36, { ao: 0 }); else if (i % 4 === 2) k.box(.14, .1, .14, 0x33363b, 0, 1.33, 0).box(1.02, .1, .14, 0x33363b, 0, 1.36, 0, { ao: 0 }).box(.14, .36, .34, c, -.55, 1.08, 0, { ao: 0 }).box(.14, .36, .34, c, .55, 1.08, 0, { ao: 0 }); else k.box(.06, .26, .06, 0x33363b, 0, 1.4, 0, { ao: 0 }).ball(.12, c, 0, 1.58, 0, { ao: 0 }); },
     kaki: k => k.box(.24, .42, .3, 0xc4633f, 0, -.18, 0), tangan: k => k.box(.18, .44, .24, 0xc4633f, 0, -.16, 0) });
+  /* karakter Duet: orang kartun (kepala bulat besar, mata besar, senyum). Rambut, baju, kulit beda-beda supaya tiap channel gampang dibedakan */
+  const BAJU = [0xff6b5e, 0x2f7de1, 0xffc530, 0x27a67a, 0xf2f2ee, 0x8a5cf0, 0xff8fb1, 0x2b2f3a], CLN = [0x2f3f63, 0x3a3a3f, 0x6b5a48, 0x26324a], KAIN = [0x2f9c95, 0xf3b6c4, 0x5b4bd6];
+  const kartun = (i, bos) => rangka({ kx: .16, ky: .52, tx: .4, ty: 1.08, gy: -.46, duduk: .04, renang: -.78, tinggi: 2.35,
+    badan: k => { const s = KULIT[(i * 3 + 1) % 4], h = RAMBUT[(i * 2 + (i >> 3)) % 5], c = bos ? 0x26324a : BAJU[i % 8], gaya = bos ? 0 : i % 8, baju = bos ? 9 : (i + (i >> 3)) % 4, a0 = { ao: 0 }, f = { ao: 0, r: 0 };
+      k.box(.64, .64, .44, c, 0, .84, 0, { r: .13 }).box(.6, .16, .42, CLN[i % 4], 0, .57, 0, { r: .05, ao: 0 }).cyl(.12, .14, .12, s, 0, 1.17, 0, a0);
+      if (baju === 0) k.box(.46, .2, .2, c, 0, 1.13, .2, { r: .08, ao: 0 }).box(.36, .18, .04, new THREE.Color(c).multiplyScalar(.78).getHex(), 0, .72, -.225, a0).box(.03, .2, .03, 0xffffff, -.08, 1, -.225, f).box(.03, .2, .03, 0xffffff, .08, 1, -.225, f);   // hoodie
+      else if (baju === 1) { [-.19, 0, .19].forEach(x => k.box(.08, .5, .02, i % 8 === 4 ? 0x2b2f3a : 0xffffff, x, .84, -.225, f)); k.box(.3, .06, .1, i % 8 === 4 ? 0x2b2f3a : 0xffffff, 0, 1.15, -.15, f); }   // jersey garis
+      else if (baju === 2) k.box(.24, .58, .03, 0xfffdf3, 0, .84, -.22, f).box(.05, .6, .05, 0x33363b, -.13, .84, -.225, f).box(.05, .6, .05, 0x33363b, .13, .84, -.225, f);   // jaket terbuka
+      else if (baju === 3) k.box(.65, .14, .45, i % 8 === 2 ? 0x2f7de1 : 0xffca1f, 0, .88, 0, { r: .03, ao: 0 }).box(.14, .14, .02, 0xffffff, .16, 1.03, -.225, f);   // kaos bergaris dada
+      else k.box(.22, .52, .03, 0xffffff, 0, .9, -.22, f).box(.07, .4, .03, 0xe8433a, 0, .92, -.24, f).box(.1, .1, .03, 0xffca1f, .22, 1, -.23, f);   // koordinator: jas + dasi
+      /* kepala + wajah */
+      k.ball(.49, s, 0, 1.62, 0, { dt: 3, sy: .95, sz: .95, ao: 0 }); [-1, 1].forEach(q => { k.ball(.13, 0xffffff, q * .17, 1.65, -.412, { dt: 2, sx: .82, sy: 1.12, sz: .4, ao: 0 }).ball(.07, 0x1a1a1a, q * .16, 1.64, -.452, { dt: 2, sy: 1.15, sz: .34, ao: 0 }).ball(.022, 0xffffff, q * .16 - .025, 1.675, -.478, a0).ball(.07, 0xff9d8a, q * .3, 1.49, -.345, { dt: 2, sy: .6, sz: .4, ao: 0 });
+        if (gaya !== 4) k.ball(.09, s, q * .48, 1.6, .02, { dt: 2, sx: .6, ao: 0 }); k.box(.055, .035, .03, 0x5a1f1a, q * .1, 1.432, -.425, { ...f, rz: q * .7 }); });
+      k.box(.17, .035, .03, 0x5a1f1a, 0, 1.412, -.432, f).ball(.045, new THREE.Color(s).multiplyScalar(.88).getHex(), 0, 1.55, -.468, { dt: 2, ao: 0 });
+      if (!bos && i % 3 === 0) { [-1, 1].forEach(q => [[0, .15], [0, -.15]].forEach(([x, y]) => k.box(.3, .03, .03, 0x1a1a1a, q * .17 + x, 1.65 + y, -.485, f))); [-.32, -.03, .03, .32].forEach(x => k.box(.03, .3, .03, 0x1a1a1a, x, 1.65, -.485, f)); }   // kacamata
+      /* rambut / penutup kepala */
+      const topi = (cl, z = .07) => k.ball(.53, cl, 0, 1.83, z, { dt: 3, sy: .74, ao: 0 });
+      if (gaya === 4) { const j = KAIN[(i >> 3) % 3]; k.ball(.56, j, 0, 1.63, .095, { dt: 3, ao: 0 }).ball(.43, j, 0, 1.13, .02, { dt: 2, sy: .42, ao: 0 }); }   // hijab
+      else if (gaya === 5) { const j = [0xe8433a, 0x2b2f3a, 0x27a67a][(i >> 3) % 3]; k.box(.84, .3, .2, h, 0, 1.6, .36, { r: .08, ao: 0 }); topi(j).box(.52, .05, .36, j, 0, 1.84, -.56, { r: .02, ao: 0 }).ball(.05, 0xffffff, 0, 2.23, .07, a0); }   // topi
+      else { topi(h);
+        if (gaya === 0) k.box(.5, .13, .2, h, .06, 1.95, -.33, { r: .05, ao: 0, rz: -.12 });
+        else if (gaya === 1) k.ball(.19, h, 0, 2.27, .1, { dt: 2, ao: 0 }).cyl(.12, .12, .06, 0xffca1f, 0, 2.17, .09, a0);
+        else if (gaya === 2) for (let a = 0; a < 11; a++) k.ball(.17, h, Math.cos(a * .5712) * .42, 1.98 + (a % 2) * .09, .08 + Math.sin(a * .5712) * .4, { ao: 0 }); 
+        else if (gaya === 3) k.box(1, .78, .34, h, 0, 1.44, .3, { r: .12, ao: 0 }); 
+        else if (gaya === 6) k.ball(.13, 0xff5fa2, 0, 1.92, .55, { dt: 2, ao: 0 }).ball(.19, h, 0, 1.68, .66, { dt: 2, sy: 1.6, ao: 0 });
+        else for (let a = 0; a < 5; a++) k.cyl(0, .12, .3, h, (a - 2) * .16, 2.24 - Math.abs(a - 2) * .05, -.04, { ao: 0, seg: 7, rz: -(a - 2) * .22 }); }
+      if (bos) k.box(1.06, .06, .1, 0x33363b, 0, 1.98, .02, { r: .02, ao: 0, rz: 0 }).box(.1, .24, .22, 0x5b4bd6, -.52, 1.64, 0, a0).box(.1, .24, .22, 0x5b4bd6, .52, 1.64, 0, a0).box(.05, .05, .4, 0x33363b, -.5, 1.48, -.22, f).ball(.05, 0x33363b, -.42, 1.46, -.44, a0); },   // headset
+    kaki: k => k.box(.25, .36, .28, CLN[i % 4], 0, -.16, 0, { r: .06 }).box(.28, .17, .44, bos ? 0x1a1a1a : [0xffffff, 0xff6b5e, 0xffca1f, 0x2b2f3a][(i + 1) % 4], 0, -.43, -.07, { r: .06 }),
+    tangan: k => k.box(.19, .34, .22, bos ? 0x26324a : BAJU[i % 8], 0, -.12, 0, { r: .06 }).ball(.115, KULIT[(i * 3 + 1) % 4], 0, -.38, 0, { dt: 2, ao: 0 }) });
   const diam = f => { f.lL.rotation.x = f.lR.rotation.x = f.aL.rotation.x = f.aR.rotation.x = f.aL.rotation.z = f.aR.rotation.z = 0; f.m.position.y = 0; f.m.rotation.set(0, 0, 0); f.bay.visible = true; };
   function pose(f, k, dt, t) {
     diam(f); const s = f.ph, pegang = f.cup.visible || f.rok.visible;
@@ -133,7 +164,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   function jalan(a, f, v, dt, t) { const p = f.g.position, w = a.path[a.pi]; if (!w) return true; const dx = w[0] - p.x, dz = w[1] - p.z, d = Math.hypot(dx, dz), s = v * dt; if (d <= s + .02) { p.x = w[0]; p.z = w[1]; a.pi++; } else { p.x += dx / d * s; p.z += dz / d * s; turn(f, Math.atan2(-dx, -dz), dt); } pose(f, 'walk', dt, t); return a.pi >= a.path.length; }
 
   /* ---------- MODE BIASA: karyawan AI toko ---------- */
-  const gBiasa = new THREE.Group(), gClaude = new THREE.Group(); sc.add(gBiasa, gClaude); gClaude.visible = false;
+  const gBiasa = new THREE.Group(), gClaude = new THREE.Group(), gDuet = new THREE.Group(); sc.add(gBiasa, gClaude, gDuet); gClaude.visible = gDuet.visible = false;
   const COL = { MANAGER: 0x2b2f3a, COMMERCE: 0xe8643f, LOGISTIK: 0xf0b72a, CREATIVE: 0xa05fc4, 'KONTEN IG': 0xf06fb0, DEVELOPER: 0x5b9cff, QA: 0x2bb89a, SECURITY: 0x5a7088, KEUANGAN: 0x2bb86a, PEMASARAN: 0xf5a623 }, COL2 = [0x3aa6a0, 0xc2571a, 0x6c5ce7, 0x7f8c2d];
   let nAg = 0; const karyawan = (role, L) => { const i = nAg++, fig = orang(COL[role] || COL2[i % 4], i); gBiasa.add(fig.g); fig.g.position.set(L.seat[0], 0, L.seat[1]); return { role, name: role, seat: L.seat, L, fig, mode: 'desk', path: [], pi: 0, spot: null, idleT: 0, wait: 1.5 + (i * 1.7) % 5, dwell: 0, w: false, task: '', say: '' }; };
   const AG = AGENTS.map(L => karyawan(L.role, L));
@@ -161,7 +192,8 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   }
   function stepWalker(q, S, dt, t) { const f = q.fig, dx = S.x - q.px, dz = S.z - q.pz; q.w = !!S.w; q.say = S.note || ''; if (Math.hypot(dx, dz) > .003) q.ry = Math.atan2(-dx, -dz); else if (q.role === 'KASIR') q.ry = S.st === 'talk' ? PI / 2 : PI; q.px = S.x; q.pz = S.z; f.g.position.set(S.x, 0, S.z); turn(f, q.ry, dt); pose(f, S.mv ? 'walk' : 'stand', dt, t); }
 
-  /* ---------- MODE CLAUDE: satu karakter per PERAN, tiap peran memegang satu atau beberapa thread ---------- */
+  /* ---------- MODE CLAUDE + DUET: satu karakter per PERAN (Claude) atau per CHANNEL (Duet), tiap karakter memegang satu atau beberapa tugas ----------
+     Semua logika di bawah dipakai dua kantor. Yang beda hanya isi KANTOR; K = kantor yang sedang dibuka. Isi tiap kantor disimpan sendiri saat pindah (tukar). */
   const ST = { working: ['kerja', 'Sedang kerja', '#22b866'], blocked: ['tunggu', 'Nunggu kamu', '#ff8a1f'], review_ready: ['tunggu', 'Siap kamu cek', '#ff8a1f'], done: ['santai', 'Selesai', '#5b9cff'], failed: ['santai', 'Gagal', '#e8433a'], stopped: ['santai', 'Berhenti', '#8a8a8a'] };
   const dekat = (x, z) => ['PN', 'PS', 'PW', 'PE'].map(n => NODES[n]).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0], PLZ = [37, 1.6];
   /* ruang rapat: 3 kursi untuk karyawan yang diberi tugas, koordinator berdiri di ujung timur meja */
@@ -179,6 +211,15 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   /* tugas hilang dari kantor setelah sekian jam tanpa kabar (thread aslinya tidak disentuh). Peran tanpa tugas ikut keluar. */
   const SIMPAN = { done: 2, failed: 24, stopped: 2, working: 6, blocked: 24, review_ready: 24 }, URUT = ['working', 'blocked', 'review_ready', 'failed', 'done', 'stopped'];
   let CL = [], cData = null, cErr = '', cT = 0, bos = null;
+  const aman = u => /^https:\/\/claude\.ai\//.test(u || '') ? u : '', kanalDari = q => String(q.peran || '').trim().toUpperCase().slice(0, 24) || 'DUET';
+  const KANTOR = {
+    claude: { id: 'claude', judul: 'Kantor Claude', grup: gClaude, aksen: '#d97757', ambil: getClaude, ganti: setMode, nama: peranDari, fig: (n, b) => klod(n, b),
+      chat: 'chat proyek', buka: 'Buka chat proyek', cek: 'cek status kantor', nyala: 'nyalakan laporan kantor', tautan: q => { const u = aman(cData && cData.proyek); return u && u + '?thread=' + encodeURIComponent(q.id); } },
+    duet: { id: 'duet', judul: 'Kantor Duet', grup: gDuet, aksen: '#5b4bd6', ambil: getDuet, ganti: setModeDuet, nama: kanalDari,
+      fig: (n, b) => { if (b) return kartun(3, true); let i = n % 24; const ada = CL.map(c => c.rupa), beda = k => !ada.some(z => z % 8 === k % 8); for (let j = 0; j < 8 && !beda(i); j++) i = (i + 1) % 24; const f = kartun(i); f.rupa = i; return f; },   // selama belum lebih dari 8 orang, tidak ada yang kembar
+      chat: 'channel utama Duet', buka: 'Buka Duet', cek: 'cek status kantor Duet', nyala: 'nyalakan laporan kantor Duet', tautan: q => { const k = ((cData && cData.kanal) || []).find(z => String(z.nama).trim().toUpperCase() === kanalDari(q)); return aman(k && k.tautan) || aman(cData && cData.proyek); } },
+  };
+  let K = KANTOR.claude;
   const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
   /* ---- transisi, dipicu perubahan status yang nyata (jalan di browser, tanpa token) ----
@@ -186,7 +227,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
      selesai    : karyawan berdiri, jalan ke plaza, lalu santai. Karyawan baru masuk dari gapura, yang keluar jalan ke gapura. */
   let antre = [], pulang = [], pernah = false; const GAPURA = NODES.ENT, ucap = (e, teks, dtk) => { e.say = teks; e.sayT = dtk; };
   const pergiKe = (e, dari, ke) => { e.path = joinPath(dari, ke); e.pi = 1; if (e.path.length < 2) e.path.push(ke[0]); };
-  const lepas = c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } hapusLabel(c); }, hilang = c => { buang(c.fig); gClaude.remove(c.fig.g); };
+  const lepas = c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } hapusLabel(c); }, hilang = c => { buang(c.fig); c.fig.g.removeFromParent(); };
   const keMeja = c => { c.tahan = 0; const s = kosong('kerja') || kosong('tunggu'); if (s && !(c.s && c.s.L)) tempati(c, s); };
   function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
   function rapikan() { antre = []; pulang.forEach(hilang); pulang = []; CL.forEach(c => { c.say = ''; if (c.tahan) keMeja(c); }); bosDuduk(); }   // animasi dimatikan: semua langsung di tempatnya
@@ -206,25 +247,25 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   }
   function terima(d) {   // data dari Worker: { diperbarui, proyek, mode, threads: [{ id, judul, state, aktif, peran? }] }
     cData = d; const kini = d.mode === 'mati' && d.diperbarui ? Date.parse(d.diperbarui) : Date.now(), tim = new Map();   // laporan mati: umur dihitung dari data terakhir, jadi isi kantor ikut diam
-    for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = peranDari(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
+    for (const q of d.threads || []) { const st = ST[q.state] ? q.state : 'stopped'; if (!((kini - Date.parse(q.aktif)) / 36e5 <= SIMPAN[st])) continue; const p = K.nama(q); if (!tim.has(p)) tim.set(p, []); tim.get(p).push({ ...q, state: st }); }
     const halus = anim && pernah && claude; pernah = true;
     CL = CL.filter(c => { if (tim.has(c.id)) return true; lepas(c); if (halus && c.s && !c.path) { bawa(c.fig); pergiKe(c, c.s.ex, [GAPURA]); pulang.push(c); } else hilang(c); return false; });
     for (const [p, tugas] of tim) { tugas.sort((a, b) => URUT.indexOf(a.state) - URUT.indexOf(b.state) || String(b.aktif).localeCompare(String(a.aktif)));
-      let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); c = { id: p, name: p, say: '', fig: klod(n) }; gClaude.add(c.fig.g); CL.push(c); }
+      let c = CL.find(z => z.id === p); const baru = !c; if (!c) { const n = [...p].reduce((s, ch) => (s * 31 + ch.charCodeAt(0)) >>> 0, 7); const fig = K.fig(n); c = { id: p, name: p, say: '', fig, rupa: fig.rupa }; K.grup.add(c.fig.g); CL.push(c); }
       const [jenis, teks, warna] = ST[tugas[0].state], ganti = c.jenis !== jenis, lama = c.kerjaan, kini2 = tugas.filter(q => q.state === 'working').map(q => q.id); Object.assign(c, { tugas, jenis, status: teks, warna, kerjaan: kini2 });
       if (baru && halus) { c.s = { x: GAPURA[0], z: GAPURA[1], ry: 0, pose: 'stand', ex: [GAPURA] }; c.fig.g.position.set(GAPURA[0], 0, GAPURA[1]); }   // karyawan baru datang dari gapura
       if (halus && jenis === 'kerja' && !c.tahan && kosong('rapat') && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { const q = tugas.find(q => q.state === 'working' && !(lama || []).includes(q.id)) || tugas[0]; c.arahan = q.judul || ''; tempati(c, kosong('rapat')); c.tahan = 45; antre = antre.filter(q => q !== c); antre.push(c); continue; }
       if (!ganti && c.s) continue; c.tahan = 0; if (halus && !baru) { const st = tugas[0].state; if (st === 'done') ucap(c, 'Selesai!', 6); else if (st === 'failed') ucap(c, 'Ada kendala', 6); else if (jenis === 'tunggu') ucap(c, teks, 6); }
       const s = (halus && jenis === 'santai' && !baru && kosong('tunggu')) || kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
-    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: klod(0, true), jenis: 'bos', warna: '#d97757', say: '', status: 'Membagi pekerjaan' }; gClaude.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
+    if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: K.fig(0, true), jenis: 'bos', warna: K.aksen, say: '', status: 'Membagi pekerjaan' }; K.grup.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
     segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
   /* ambil data tiap 3 detik selama kantor Claude terbuka dan terlihat (tidak memakai token Claude). Digambar ulang hanya kalau isinya berubah, atau tiap menit supaya tugas lama keluar. */
   let sibuk = false, sidik = '', gambarT = 0;
   async function tarik() {
-    if (!getClaude || sibuk) return; sibuk = true; const m0 = gantiKe;
-    try { const d = await Promise.race([getClaude(), new Promise((_, no) => setTimeout(() => no(new Error('jaringan lambat')), 7e3))]), s = JSON.stringify(d); if (m0 === gantiKe && (s !== sidik || cErr || Date.now() - gambarT > 6e4)) { sidik = s; gambarT = Date.now(); cErr = ''; terima(d); } }
-    catch (e) { cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); }
+    if (!K.ambil || sibuk) return; sibuk = true; const m0 = gantiKe, k0 = K;
+    try { const d = await Promise.race([K.ambil(), new Promise((_, no) => setTimeout(() => no(new Error('jaringan lambat')), 7e3))]), s = JSON.stringify(d); if (k0 !== K) return; if (m0 === gantiKe && (s !== sidik || cErr || Date.now() - gambarT > 6e4)) { sidik = s; gambarT = Date.now(); cErr = ''; terima(d); } }
+    catch (e) { if (k0 !== K) return; cErr = e.message || 'gagal'; if (!cData) terima({ threads: [] }); segarkan(); }
     sibuk = false; cT = performance.now() + (cErr ? 5e3 : 3e3);
   }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) cT = 0; });
@@ -232,29 +273,34 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const LAPOR = { mati: ['Mati', 'Mati', 'Status berhenti di data terakhir. 0 laporan.'], mulai: ['Hemat', 'Hemat', 'Mulai dan selesai muncul dalam hitungan detik. 2 laporan tiap kali tugas dikerjakan.'],
     10: ['Rinci', 'Rinci', 'Seperti Hemat, sama cepatnya. Di kartu tugas ada tambahan langkah yang sedang dikerjakan, diganti tiap 10 menit: paling banyak 6 laporan lagi per jam per tugas.'], 5: ['Rinci+', 'Lebih rinci', 'Seperti Rinci, tapi langkahnya diganti tiap 5 menit: paling banyak 12 laporan lagi per jam per tugas.'] };
   let gantiKe = 0; const lapB = $('[data-lap]'), mati = () => !!cData && cData.mode === 'mati', kapan = u => ((Date.now() - u) / 36e5 > 20 ? new Date(u).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) + ', ' : '') + jam(u);
-  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; lapB.disabled = !u; lapB.querySelector('b').textContent = u ? (LAPOR[cData.mode] || LAPOR.mulai)[0] : '…'; lapB.classList.toggle('off', mati()); el.textContent = !u ? 'Status belum tersambung' + (cErr ? ': ' + cErr : '') : (mati() ? 'Berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (terputus)' : ''); }
+  function segarkan() { const el = cbar.querySelector('small'), u = cData && cData.diperbarui ? Date.parse(cData.diperbarui) : 0; const siap = !!u || (K.id === 'duet' && !!cData && !!cData.mode); lapB.disabled = !siap; lapB.querySelector('b').textContent = siap ? (LAPOR[cData.mode] || LAPOR.mulai)[0] : '…'; lapB.classList.toggle('off', mati()); el.textContent = !u ? (siap ? 'Belum ada laporan masuk' : 'Status belum tersambung' + (cErr ? ': ' + cErr : '')) : (mati() ? 'Berhenti di ' : 'Kabar terakhir ') + kapan(u) + (cErr ? ' (terputus)' : ''); }
   function bukaLaporan(catatan, tautan) {
     tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'); info.querySelector('b').textContent = 'Serinci apa tugas melapor?'; em.textContent = 'Laporan: ' + (LAPOR[cData.mode] || LAPOR.mulai)[1]; em.style.background = mati() ? '#ffca1f' : '#22b866';
     info.querySelector('p').textContent = catatan || 'Situs mengecek status tiap 3 detik tanpa token, di semua pilihan. Yang memakai token Claude hanya laporan dari tugas.'; ib.textContent = '';
-    if (tautan && /^https:\/\/claude\.ai\//.test(cData.proyek || '')) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = 'Buka chat proyek'; ib.append(a); }
+    if (tautan && aman(cData.proyek)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = K.buka; ib.append(a); }
     for (const k of ['mati', 'mulai', '10', '5']) { const b = document.createElement('button'), n = document.createElement('strong'), d = document.createElement('span'); b.className = 'tv-pil'; b.setAttribute('aria-pressed', String(k === cData.mode)); n.textContent = LAPOR[k][1]; d.textContent = LAPOR[k][2]; b.append(n, d); b.onclick = () => pilihLapor(k); ib.append(b); }
     info.hidden = false; info.scrollTop = 0;
   }
   async function pilihLapor(m) {
-    if (!setMode || m === cData.mode) return; info.querySelectorAll('.tv-pil').forEach(b => { b.disabled = true; });
-    try { const d = await setMode(m); gantiKe++; sidik = ''; cErr = ''; terima({ ...cData, mode: d.mode, catatan: d.catatan });
-      if (m === 'mati' && d.catatan !== 'mati') bukaLaporan('Sudah mati. Tugas yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan laporan kantor" di chat proyek.', true);
+    const k0 = K; if (!K.ganti || m === cData.mode) return; info.querySelectorAll('.tv-pil').forEach(b => { b.disabled = true; });
+    try { const d = await K.ganti(m); if (k0 !== K) return; gantiKe++; sidik = ''; cErr = ''; terima({ ...cData, mode: d.mode, catatan: d.catatan, ...(d.kanal ? { kanal: d.kanal } : {}) });
+      if (K.id === 'duet') bukaLaporan(...catatanDuet(m));
+      else if (m === 'mati' && d.catatan !== 'mati') bukaLaporan('Sudah mati. Tugas yang melapor berikutnya melihat ini sekali, mencatatnya, lalu semua berhenti melapor. Setelah itu nol token. Mau berhenti saat ini juga? Tulis "matikan laporan kantor" di chat proyek.', true);
       else if (m !== 'mati' && d.catatan === 'mati') bukaLaporan('Tinggal satu langkah: Claude masih mencatat laporan mati. Tulis "nyalakan laporan kantor" di chat proyek.', true);
       else bukaLaporan(m === 'mati' ? 'Sudah mati. Tidak ada token Claude yang dipakai untuk kantor ini.' : 'Tersimpan. Tugas mengikuti pilihan ini mulai laporan berikutnya.'); }
-    catch (e) { bukaLaporan('Belum bisa diganti: ' + (e.message || 'coba lagi sebentar') + '.'); }
+    catch (e) { if (k0 === K) bukaLaporan('Belum bisa diganti: ' + (e.message || 'coba lagi sebentar') + '.'); }
   }
+  /* Duet: tiap channel mencatat sendiri nyala / mati di memorinya, jadi nol token tercapai kalau semua channel sudah mencatat mati. Angkanya dari tabel channel. */
+  function catatanDuet(m) { const L = cData.kanal || [], n = L.length, x = L.filter(k => k.catatan === 'mati').length;
+    if (m === 'mati') return x < n ? ['Sudah mati. ' + (n - x) + ' dari ' + n + ' channel belum tahu: masing-masing baru berhenti setelah satu laporan terakhir, lalu nol token. Mau nol token sekarang juga? Tulis "matikan laporan kantor Duet" di ' + K.chat + '.', true] : ['Sudah mati. Tidak ada token yang dipakai untuk kantor ini.'];
+    return x ? [x + ' dari ' + n + ' channel masih mencatat laporan mati. Tulis "' + K.nyala + '" di ' + K.chat + '.', true] : ['Tersimpan. Channel mengikuti pilihan ini mulai laporan berikutnya.']; }
   /* cek sekarang: ambil data saat itu juga (tanpa token) dan tunjukkan kapan dicek */
   const cekB = $('[data-cek]'); cekB.onclick = async () => {
     if (cekB.disabled) return; cekB.disabled = true; cekB.classList.add('putar'); for (let i = 0; sibuk && i < 80; i++) await new Promise(ok => setTimeout(ok, 100)); sidik = ''; await Promise.all([tarik(), new Promise(ok => setTimeout(ok, 500))]); cekB.disabled = false; cekB.classList.remove('putar'); if (!claude) return;
     tutupInfo(); const ib = info.querySelector('.tv-ib'), em = info.querySelector('em'), baru = [...CL].sort((a, b) => String(b.tugas[0].aktif).localeCompare(String(a.tugas[0].aktif)))[0], n = k => CL.filter(c => c.jenis === k).length; ib.textContent = '';
     info.querySelector('b').textContent = cErr ? 'Belum bisa dicek' : 'Info terbaru'; em.textContent = 'Dicek ' + new Date().toLocaleTimeString('id-ID').replace(/\./g, ':'); em.style.background = cErr ? '#ffca1f' : '#22b866';
-    info.querySelector('p').textContent = cErr ? 'Koneksi bermasalah: ' + cErr + '. Coba lagi sebentar.' : !baru ? 'Tidak ada tugas yang sedang berjalan.' : n('kerja') + ' karyawan sedang kerja, ' + n('tunggu') + ' menunggu kamu, ' + n('santai') + ' santai. Kabar terakhir ' + kapan(Date.parse(cData.diperbarui)) + '. Ada yang tidak cocok? Tulis "cek status kantor" di chat proyek (memakai sedikit token).';
-    if (!cErr && /^https:\/\/claude\.ai\//.test(cData.proyek || '')) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = 'Buka chat proyek'; ib.append(a); }
+    info.querySelector('p').textContent = cErr ? 'Koneksi bermasalah: ' + cErr + '. Coba lagi sebentar.' : !baru ? 'Tidak ada tugas yang sedang berjalan.' : n('kerja') + ' karyawan sedang kerja, ' + n('tunggu') + ' menunggu kamu, ' + n('santai') + ' santai. Kabar terakhir ' + kapan(Date.parse(cData.diperbarui)) + '. Ada yang tidak cocok? Tulis "' + K.cek + '" di ' + K.chat + ' (memakai sedikit token).';
+    if (!cErr && aman(cData.proyek)) { const a = document.createElement('a'); a.className = 'btn pri'; a.target = '_blank'; a.rel = 'noopener'; a.href = cData.proyek; a.textContent = K.buka; ib.append(a); }
     info.hidden = false; info.scrollTop = 0;
   };
   lapB.onclick = () => { if (!lapB.disabled) bukaLaporan(); };
@@ -308,10 +354,10 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   $('.tv-ix').onclick = tutupInfo;
   function isiInfo(e) {
     const [nm, st, ds, bt] = [info.querySelector('b'), info.querySelector('em'), info.querySelector('p'), info.querySelector('.tv-ib')]; bt.textContent = ''; nm.textContent = e.name;
-    if (claude) { st.textContent = e.status; st.style.background = e.warna; const url = cData && /^https:\/\/claude\.ai\//.test(cData.proyek || '') ? cData.proyek : '';
+    if (claude) { st.textContent = e.status; st.style.background = e.warna; st.style.color = e.jenis === 'bos' && K.id === 'duet' ? '#fff' : ''; const url = aman(cData && cData.proyek);
       const taut = (kelas, href) => { const a = document.createElement(href ? 'a' : 'div'); a.className = kelas; if (href) { a.target = '_blank'; a.rel = 'noopener'; a.href = href; } return a; };
-      if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di chat proyek, lalu membagikannya ke karyawan.'; if (url) { const a = taut('btn pri', url); a.textContent = 'Buka chat proyek'; bt.append(a); } }
-      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', url && url + '?thread=' + encodeURIComponent(q.id)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j); if (q.langkah && q.state === 'working') { const l = document.createElement('em'); l.textContent = q.langkah; a.append(l); } a.append(k); bt.append(a); } } }
+      if (e.jenis === 'bos') { ds.textContent = 'Menerima permintaanmu di ' + K.chat + ', lalu membagikannya ke ' + (K.id === 'duet' ? 'tiap channel.' : 'karyawan.'); if (url) { const a = taut('btn pri', url); a.textContent = K.buka; bt.append(a); } }
+      else { ds.textContent = e.tugas.length > 1 ? 'Memegang ' + e.tugas.length + ' tugas' : ''; for (const q of e.tugas) { const a = taut('tv-tugas', K.tautan(q)), j = document.createElement('strong'), k = document.createElement('span'), w = document.createElement('i'); j.textContent = q.judul; w.style.background = ST[q.state][2]; k.append(w, ST[q.state][1] + ', diperbarui ' + kapan(Date.parse(q.aktif))); a.append(j); if (q.langkah && q.state === 'working') { const l = document.createElement('em'); l.textContent = q.langkah; a.append(l); } a.append(k); bt.append(a); } } }
     else { st.textContent = e.w && (!e.mode || e.mode === 'desk') ? 'Kerja' : e.mode === 'break' ? 'Istirahat' : 'Santai'; st.style.background = e.w ? '#22b866' : '#ffb020'; ds.textContent = e.say || e.task || 'Belum ada tugas.'; if (e.role === 'MANAGER') { const b = document.createElement('button'); b.className = 'pri'; b.textContent = 'Lihat laporan'; b.onclick = () => openRep(false); bt.append(b); } }
   }
   function bukaInfo(e) {
@@ -356,15 +402,19 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   /* ---------- tombol animasi + ganti mode ---------- */
   let claude = false, anim = localStorage.getItem('fvckgame.claudeAnim') !== '0';
   const sw = $('[data-anim]'); const setAnim = v => { anim = v; localStorage.setItem('fvckgame.claudeAnim', v ? '1' : '0'); sw.setAttribute('aria-checked', String(v)); dirty = 3;
-    if (!v) CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); if (!v) rapikan(); };
+    if (!v) diamkan(); };
+  function diamkan() { CL.forEach(c => { if (c.path) { c.path = null; c.fig.g.position.set(c.s.x, 0, c.s.z); c.fig.g.rotation.y = c.s.ry; bawa(c.fig, c.s); } }); rapikan(); }
+  /* pindah antara kantor Claude dan Duet: isi kantor lama disimpan apa adanya, kursinya dikosongkan untuk kantor baru */
+  function tukar(k) { if (K === k) return; Object.assign(K, { isi: { CL, cData, cErr, bos, antre, pulang, pernah, sidik, gambarT } }); CL.forEach(c => { if (c.s) c.s.pakai = null; }); K = k; sibuk = false; gantiKe++;
+    ({ CL, cData, cErr, bos, antre, pulang, pernah, sidik, gambarT } = K.isi || { CL: [], cData: null, cErr: '', bos: null, antre: [], pulang: [], pernah: false, sidik: '', gambarT: 0 }); CL.forEach(c => { if (c.s) c.s.pakai = c; }); if (!anim) diamkan(); }
   sw.onclick = () => setAnim(!anim); setAnim(anim);
-  function suasana() { const T = TEMA[claude ? 'claude' : 'biasa']; sc.background.set(T.sky); sc.fog.color.set(T.sky); laut.color.set(T.laut); dangkal.color.set(T.dangkal); buih.color.set(T.buih); hemi.color.set(T.hs); hemi.groundColor.set(T.hg); hemi.intensity = T.hi; sun.color.set(T.sc); sun.intensity = T.si; sun.position.set(38 + T.sp[0], T.sp[1], 1 + T.sp[2]); r.shadowMap.needsUpdate = true; dirty = 3; }
+  function suasana() { const T = TEMA[claude ? K.id : 'biasa']; sc.background.set(T.sky); sc.fog.color.set(T.sky); laut.color.set(T.laut); dangkal.color.set(T.dangkal); buih.color.set(T.buih); hemi.color.set(T.hs); hemi.groundColor.set(T.hg); hemi.intensity = T.hi; sun.color.set(T.sc); sun.intensity = T.si; sun.position.set(38 + T.sp[0], T.sp[1], 1 + T.sp[2]); r.shadowMap.needsUpdate = true; dirty = 3; }
   suasana();
   const api = {
     isOn: () => !wrap.hidden,
     setActive(on) { if (on === !wrap.hidden) return; wrap.hidden = !on; if (on) { stT = 0; W = 0; cT = 0; } },
-    isClaude: () => claude,
-    setClaude(on) { if (on === claude) return; tutupInfo(); claude = on; gBiasa.visible = !on; gClaude.visible = on; cards.hidden = on; cbar.hidden = !on; wrap.classList.toggle('claude', on); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
+    kantor: () => claude ? K.id : 'biasa',
+    setKantor(k) { if (k === api.kantor()) return; tutupInfo(); const on = k !== 'biasa'; if (on) tukar(KANTOR[k]); claude = on; gBiasa.visible = !on; gClaude.visible = k === 'claude'; gDuet.visible = k === 'duet'; cards.hidden = on; cbar.hidden = !on; cbar.querySelector('.tv-ct b').textContent = K.judul; wrap.classList.toggle('claude', k === 'claude'); wrap.classList.toggle('duet', k === 'duet'); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
     frame(dt) {
       if (wrap.hidden) return; dt = Math.min(dt, .1); const w = wrap.clientWidth, h = wrap.clientHeight; if (w !== W || h !== H) { W = w; H = h; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); pas(true); }
       syncRacks(); if (claude) { if (performance.now() >= cT) { cT = performance.now() + 3e3; tarik(); } }
@@ -378,7 +428,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       if (!jalanin && !dirty && gerak < .004) return; if (dirty) dirty--;   // animasi mati: gambar ulang hanya kalau kamera / data berubah (hemat baterai)
       letak(C); const cz = Math.cos(C.th); if (balik ? cz > .35 : cz < -.35) { balik = !balik; papan.forEach(p => { p.rotation.y = balik ? PI : 0; }); }   // dilihat dari belakang: dibalik 180 derajat supaya tidak terbaca terbalik, tetap sejajar dinding
       const sk = clamp(C.rad / 75, 1, 1.4);   // dari jauh karakter sedikit dibesarkan supaya kebaca di HP
-      [gBiasa, gClaude].forEach(g => g.children.forEach(f => f.scale.setScalar(sk)));
+      [gBiasa, gClaude, gDuet].forEach(g => g.children.forEach(f => f.scale.setScalar(sk)));
       gambarLabel(w, h, t); r.render(sc, cam);
     }
   };
