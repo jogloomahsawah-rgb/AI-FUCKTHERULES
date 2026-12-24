@@ -2,9 +2,10 @@
 // Tanpa karakter pemain dan tanpa joystick. Geser = putar, dua jari = zoom + geser peta, scroll = zoom, ketuk karakter = info.
 // Dua isi, satu tempat:
 //   mode BIASA  = karyawan AI toko (status dari office.js). Saat tidak ada kerjaan mereka jalan ke kolam / bar / pantai / dll.
-//   mode CLAUDE = karyawan per peran, memegang thread di proyek Claude (status dari Worker /claude): kerja = di meja, menunggu pemilik = di plaza, selesai = santai.
+//   mode CLAUDE = karyawan per peran, memegang thread di proyek Claude (status dari Worker /claude): kerja = di ruangan sesuai fungsinya, menunggu pemilik = di depan pintu ruangannya, selesai = santai.
 //   mode DUET   = sama dengan mode CLAUDE, tapi satu orang kartun per channel Duet dan datanya terpisah (Worker /duet). Perbedaannya ada di daftar KANTOR.
 import { ROOMS, DOORS, AGENTS, CADANGAN, WALLS, BREAK_EXIT, BREAK_NAME, LEISURE, ZONES, NODES, LANE, VX1, joinPath, OFFICE_X2, OZ1, OZ2 } from './layout.js?v=5';
+import { ruangDari } from './ruangan.js?v=1';
 import { makeKit, buildVilla, waterTexture, LAUT } from './villa.js?v=1';
 
 const HALUS = matchMedia('(pointer:coarse)').matches ? 2048 : 4096;   // ketajaman bayangan
@@ -149,6 +150,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   function pose(f, k, dt, t) {
     diam(f); const s = f.ph, pegang = f.cup.visible || f.rok.visible;
     if (k === 'walk') { f.ph += dt * 8; const w = Math.sin(f.ph) * .75; f.lL.rotation.x = w; f.lR.rotation.x = -w; f.aL.rotation.x = -w * .8; f.aR.rotation.x = pegang ? 1.1 : w * .8; f.m.position.y = Math.abs(Math.sin(f.ph)) * .08; f.m.rotation.z = Math.sin(f.ph) * .05; return; }
+    if (k === 'berdiri' || k === 'periksa') { const m = k === 'berdiri'; f.aL.rotation.x = m ? 1.15 + Math.sin(t * 13 + s) * .14 : .15; f.aR.rotation.x = m ? 1.15 + Math.cos(t * 12 + s) * .14 : 1.75 + Math.sin(t * 3 + s) * .35; f.m.rotation.y = Math.sin(t * .8 + s) * .1; return; }
     if (k === 'sit' || k === 'type') { f.m.position.y = f.b.duduk; f.lL.rotation.x = f.lR.rotation.x = 1.5; if (k === 'type') { f.aL.rotation.x = 1.2 + Math.sin(t * 13 + s) * .16; f.aR.rotation.x = 1.2 + Math.cos(t * 12 + s) * .16; f.m.rotation.y = Math.sin(t * .8 + s) * .07; f.m.position.y += Math.abs(Math.sin(t * 6.5 + s)) * .015; } else { f.aL.rotation.x = .5; f.aR.rotation.x = pegang ? 1.3 + Math.max(0, Math.sin(t * .9 + s)) * .9 : .5; f.m.rotation.y = Math.sin(t * .5 + s) * .16; } }
     else if (k === 'swim') { f.m.position.y = f.b.renang + Math.sin(t * 2 + s) * .06; f.aL.rotation.x = 1.6 + Math.sin(t * 3 + s) * .8; f.aR.rotation.x = 1.6 - Math.sin(t * 3 + s) * .8; f.bay.visible = false; }
     else if (k === 'bola') { const w = Math.max(0, Math.sin(t * 2.2 + (f.g.position.x > 67 ? PI : 0))); f.lR.rotation.x = w * 1.2; f.aL.rotation.x = w * .7; f.m.position.y = w * .05; }
@@ -198,9 +200,15 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
   const dekat = (x, z) => ['PN', 'PS', 'PW', 'PE'].map(n => NODES[n]).sort((a, b) => Math.hypot(a[0] - x, a[1] - z) - Math.hypot(b[0] - x, b[1] - z))[0], PLZ = [37, 1.6];
   /* ruang rapat: 3 kursi untuk karyawan yang diberi tugas, koordinator berdiri di ujung timur meja */
   const RPT = (() => { const r = ROOMS.find(q => q.name === 'RAPAT'), d = DOORS.find(q => q.name === 'RAPAT'), x = (r.x1 + r.x2) / 2, z = (r.z1 + r.z2) / 2, pintu = [[d.x, r.z1 + .28], NODES.SR]; return { x, z, pintu, bos: [[x + 1.75, z], [x + 1.75, r.z1 + .28], ...pintu] }; })();
+  /* tempat kerja tambahan supaya ruangan yang ramai tetap muat: meja berdiri (m) atau kerja di depan rak / papan / brankas. Hanya ada di kantor Claude dan Duet. [ruangan, x, z karakter, arah, m]: ukuran dari sudut barat-utara ruangan */
+  const TAMBAH = [['MANAGER', 5.7, 2.75, 0, 1], ['MANAGER', 1.5, 1.05, 0, 0], ['OPERASIONAL', 2.5, 1.05, 0, 1], ['OPERASIONAL', 5, 1.05, 0, 0], ['MARKETING', 2.6, 1.05, 0, 1], ['MARKETING', 5, 1.05, 0, 0], ['DEVELOPMENT', 1.7, .8, 0, 1], ['DEVELOPMENT', 7.8, .8, 0, 1], ['KEUANGAN', 1.6, .8, 0, 1], ['KEUANGAN', 4.1, 1.85, PI, 0]]
+    .map(([ruang, a, b, ry, m]) => { const q = ROOMS.find(k => k.name === ruang), d = DOORS.find(k => k.name === ruang), x = q.x1 + a, z = q.z1 + b, akhir = DESKS.find(L => L.room === ruang).exit.slice(-2); return { x, z, ry, pose: m ? 'berdiri' : 'periksa', m, ruang, ex: [[x, z], ...(d.side > 0 ? [[d.x, z]] : []), ...akhir] }; });
+  const mejaT = bagian(k => TAMBAH.filter(s => s.m).forEach(({ x, z }) => { const y = z - .55; k.box(.92, .08, .44, 0xf0d9ae, x, .84, y).box(.1, .76, .1, 0x33363b, x, .44, y).box(.6, .05, .36, 0x33363b, x, .12, y).box(.44, .03, .26, 0x23262c, x, .9, y + .04).box(.44, .28, .04, 0x23262c, x, 1.04, y - .1); })); mejaT.castShadow = mejaT.receiveShadow = true; mejaT.visible = false; sc.add(mejaT);
   const TEMPAT = {
-    kerja: DESKS.slice(1).map(L => ({ x: L.seat[0], z: L.seat[1], ry: 0, pose: 'type', L, ex: [L.seat, ...L.exit] })),
-    tunggu: Array.from({ length: 14 }, (_, i) => { const a = i * 2.6928 + (i < 7 ? .4 : .85), R = i < 7 ? 3 : 4.6, x = PLZ[0] + Math.cos(a) * R * 1.25, z = PLZ[1] + Math.sin(a) * R * .95; return { x, z, ry: Math.atan2(-Math.cos(a), -Math.sin(a)), pose: 'lambai', ex: [[x, z], dekat(x, z)] }; }),
+    kerja: [...DESKS.slice(1).map(L => ({ x: L.seat[0], z: L.seat[1], ry: 0, pose: 'type', L, ruang: L.room, ex: [L.seat, ...L.exit] })), ...TAMBAH],
+    tunggu: [...DOORS.filter(d => d.name !== 'RAPAT').flatMap(d => { const q = ROOMS.find(k => k.name === d.name), utara = d.side > 0, z = utara ? q.z2 + .8 : q.z1 - .8, jl = DESKS.find(L => L.room === d.name).exit.slice(-1)[0];   // di depan pintu ruangannya, menghadap plaza
+      return [-1.35, 1.35, -2.7, 2.7].map(a => d.x + a).filter(x => x > q.x1 + .2 && x < q.x2 + .1).map(x => ({ x, z, ry: utara ? PI : 0, pose: 'lambai', ruang: d.name, ex: [[x, z], jl] })); }),
+    ...Array.from({ length: 14 }, (_, i) => { const a = i * 2.6928 + (i < 7 ? .4 : .85), R = i < 7 ? 3 : 4.6, x = PLZ[0] + Math.cos(a) * R * 1.25, z = PLZ[1] + Math.sin(a) * R * .95; return { x, z, ry: Math.atan2(-Math.cos(a), -Math.sin(a)), pose: 'lambai', ex: [[x, z], dekat(x, z)] }; })],
     rapat: [[-.6, -.98, PI, [[-1.2, -.98]]], [-.6, .98, 0, [[-1.75, .8], [-1.75, -1.2]]], [.6, -.98, PI, [[.6, -1.42]]]].map(([a, b, ry, lewat]) => ({ x: RPT.x + a, z: RPT.z + b, ry, pose: 'sit', rapat: true, ex: [[RPT.x + a, RPT.z + b], ...lewat.map(([p, q]) => [RPT.x + p, RPT.z + q]), ...RPT.pintu] })),
     santai: LEISURE.filter(q => !q.rokok).map(q => ({ ...q, ex: exSpot(q) })),
   };
@@ -220,15 +228,23 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       chat: 'channel utama Duet', buka: 'Buka Duet', cek: 'cek status kantor Duet', nyala: 'nyalakan laporan kantor Duet', tautan: q => { const k = ((cData && cData.kanal) || []).find(z => String(z.nama).trim().toUpperCase() === kanalDari(q)); return aman(k && k.tautan) || aman(cData && cData.proyek); } },
   };
   let K = KANTOR.claude;
-  const kosong = jenis => { const l = TEMPAT[jenis].filter(s => !s.pakai); return jenis === 'santai' ? l[Math.random() * l.length | 0] : l[0]; };
+  /* pilih tempat yang kosong. Kerja: ruangan sesuai fungsinya dulu, kalau penuh ruangan terdekat. Menunggu: depan pintu ruangannya, kalau penuh plaza. Santai: area yang paling sepi, jadi tersebar. */
+  const tengah = n => { const q = ROOMS.find(k => k.name === n); return [(q.x1 + q.x2) / 2, (q.z1 + q.z2) / 2]; }, jarak = (a, b) => { const [p, q] = [tengah(a), tengah(b)]; return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+  const kosong = (jenis, c) => {
+    const l = TEMPAT[jenis].filter(s => !s.pakai);
+    if (jenis === 'santai') { const area = s => s.via.replace(/^PLAZA.$/, 'PLAZA'), isi = {}; TEMPAT.santai.forEach(s => { if (s.pakai) isi[area(s)] = (isi[area(s)] || 0) + 1; }); const sepi = Math.min(...l.map(s => isi[area(s)] || 0)), via = [...new Set(l.filter(s => (isi[area(s)] || 0) === sepi).map(area))], v = via[Math.random() * via.length | 0], p = l.filter(s => area(s) === v); return p[Math.random() * p.length | 0]; }
+    if (!c || jenis === 'rapat') return l[0]; const ru = ruangDari(c.name, c.tugas && c.tugas[0] && c.tugas[0].judul);
+    if (jenis === 'tunggu') return l.find(s => s.ruang === ru) || l.find(s => !s.ruang) || l[0];
+    return l.map((s, i) => [s, jarak(ru, s.ruang) * 100 + i]).sort((a, b) => a[1] - b[1]).map(q => q[0])[0];
+  };
   function tempati(c, s, langsung) { const lama = c.s; if (lama) { lama.pakai = null; if (lama.L) layar(lama.L, false); } s.pakai = c; c.s = s; bawa(c.fig); if (langsung || !lama || !anim) { c.fig.g.position.set(s.x, 0, s.z); c.fig.g.rotation.y = s.ry; c.path = null; bawa(c.fig, s); } else { const p = c.fig.g.position, ex = c.path ? null : lama.ex; if (ex) { c.path = joinPath(ex, s.ex); } else { const n = Object.values(NODES).sort((a, b) => Math.hypot(a[0] - p.x, a[1] - p.z) - Math.hypot(b[0] - p.x, b[1] - p.z))[0]; c.path = [[p.x, p.z], ...joinPath([n], s.ex)]; } c.pi = 1; } c.dwell = 18 + Math.random() * 26; }
   /* ---- transisi, dipicu perubahan status yang nyata (jalan di browser, tanpa token) ----
-     tugas baru : koordinator dan karyawan jalan ke RUANG RAPAT, tugas dibagi satu per satu di sana, lalu karyawan jalan ke meja. Paling banyak 3 (jumlah kursi); sisanya langsung ke meja.
-     selesai    : karyawan berdiri, jalan ke plaza, lalu santai. Karyawan baru masuk dari gapura, yang keluar jalan ke gapura. */
+     tugas baru : koordinator dan karyawan jalan ke RUANG RAPAT, tugas dibagi satu per satu di sana, lalu karyawan jalan ke meja di ruangan sesuai fungsinya (ruangan.js). Paling banyak 3 (jumlah kursi); sisanya langsung ke meja.
+     selesai    : karyawan berdiri, lalu jalan ke area santai yang sepi. Karyawan baru masuk dari gapura, yang keluar jalan ke gapura. */
   let antre = [], pulang = [], pernah = false; const GAPURA = NODES.ENT, ucap = (e, teks, dtk) => { e.say = teks; e.sayT = dtk; };
   const pergiKe = (e, dari, ke) => { e.path = joinPath(dari, ke); e.pi = 1; if (e.path.length < 2) e.path.push(ke[0]); };
   const lepas = c => { if (c.s) { c.s.pakai = null; if (c.s.L) layar(c.s.L, false); } hapusLabel(c); }, hilang = c => { buang(c.fig); c.fig.g.removeFromParent(); };
-  const keMeja = c => { c.tahan = 0; const s = kosong('kerja') || kosong('tunggu'); if (s && !(c.s && c.s.L)) tempati(c, s); };
+  const keMeja = c => { c.tahan = 0; const s = kosong('kerja', c) || kosong('tunggu', c); if (s && !(c.s && TEMPAT.kerja.includes(c.s))) tempati(c, s); };
   function bosDuduk() { if (!bos) return; bos.mode = 'duduk'; bos.path = null; bos.c = null; bos.say = ''; bos.fig.g.position.set(bos.L.seat[0], 0, bos.L.seat[1]); }
   function rapikan() { antre = []; pulang.forEach(hilang); pulang = []; CL.forEach(c => { c.say = ''; if (c.tahan) keMeja(c); }); bosDuduk(); }   // animasi dimatikan: semua langsung di tempatnya
   function stepBos(dt, t) {
@@ -256,7 +272,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
       if (baru && halus) { c.s = { x: GAPURA[0], z: GAPURA[1], ry: 0, pose: 'stand', ex: [GAPURA] }; c.fig.g.position.set(GAPURA[0], 0, GAPURA[1]); }   // karyawan baru datang dari gapura
       if (halus && jenis === 'kerja' && !c.tahan && kosong('rapat') && (ganti || (lama && kini2.some(id => !lama.includes(id))))) { const q = tugas.find(q => q.state === 'working' && !(lama || []).includes(q.id)) || tugas[0]; c.arahan = q.judul || ''; tempati(c, kosong('rapat')); c.tahan = 45; antre = antre.filter(q => q !== c); antre.push(c); continue; }
       if (!ganti && c.s) continue; c.tahan = 0; if (halus && !baru) { const st = tugas[0].state; if (st === 'done') ucap(c, 'Selesai!', 6); else if (st === 'failed') ucap(c, 'Ada kendala', 6); else if (jenis === 'tunggu') ucap(c, teks, 6); }
-      const s = (halus && jenis === 'santai' && !baru && kosong('tunggu')) || kosong(jenis) || kosong('santai') || kosong('tunggu'); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
+      const s = kosong(jenis, c) || kosong('santai') || kosong('tunggu', c); if (s) tempati(c, s, baru && !halus); else c.fig.g.visible = false; }
     if (!bos) { bos = { id: 'bos', name: 'KOORDINATOR', fig: K.fig(0, true), jenis: 'bos', warna: K.aksen, say: '', status: 'Membagi pekerjaan' }; K.grup.add(bos.fig.g); const L = AGENTS[0]; bos.fig.g.position.set(L.seat[0], 0, L.seat[1]); bos.L = L; bosDuduk(); }
     segarkan(); if (sel && !info.hidden) isiInfo(sel); dirty = 3;
   }
@@ -414,7 +430,7 @@ export function initTopView({ THREE, getState, getHangers, report, getClaude, se
     isOn: () => !wrap.hidden,
     setActive(on) { if (on === !wrap.hidden) return; wrap.hidden = !on; if (on) { stT = 0; W = 0; cT = 0; } },
     kantor: () => claude ? K.id : 'biasa',
-    setKantor(k) { if (k === api.kantor()) return; tutupInfo(); const on = k !== 'biasa'; if (on) tukar(KANTOR[k]); claude = on; gBiasa.visible = !on; gClaude.visible = k === 'claude'; gDuet.visible = k === 'duet'; cards.hidden = on; cbar.hidden = !on; cbar.querySelector('.tv-ct b').textContent = K.judul; wrap.classList.toggle('claude', k === 'claude'); wrap.classList.toggle('duet', k === 'duet'); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
+    setKantor(k) { if (k === api.kantor()) return; tutupInfo(); const on = k !== 'biasa'; if (on) tukar(KANTOR[k]); claude = on; gBiasa.visible = !on; gClaude.visible = k === 'claude'; gDuet.visible = k === 'duet'; mejaT.visible = on; cards.hidden = on; cbar.hidden = !on; cbar.querySelector('.tv-ct b').textContent = K.judul; wrap.classList.toggle('claude', k === 'claude'); wrap.classList.toggle('duet', k === 'duet'); LAYAR.forEach(m => { m.material = layarOff; }); suasana(); cT = 0; if (on) segarkan(); if (W) pas(false); },
     frame(dt) {
       if (wrap.hidden) return; dt = Math.min(dt, .1); const w = wrap.clientWidth, h = wrap.clientHeight; if (w !== W || h !== H) { W = w; H = h; r.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix(); pas(true); }
       syncRacks(); if (claude) { if (performance.now() >= cT) { cT = performance.now() + 3e3; tarik(); } }
