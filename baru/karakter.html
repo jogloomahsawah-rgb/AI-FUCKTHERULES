@@ -1,0 +1,69 @@
+<!doctype html><meta charset=utf-8><style>body{margin:0;background:#dcd8fb;font:12px sans-serif}</style><div id=tv><canvas></canvas></div><script type=module>
+import * as THREE from './three-uji.js'; import { makeKit } from './villa.js?v=1';
+try{
+const PI=Math.PI, sc=new THREE.Scene(), matV=new THREE.MeshLambertMaterial({vertexColors:true}); sc.background=new THREE.Color(0x9ac46a);
+const h=new THREE.HemisphereLight(0xfaf4ff,0xc9bfd6,1.75), sun=new THREE.DirectionalLight(0xffe6cf,2); sun.position.set(-16,38,30); sc.add(h,sun);
+  const lunak = (() => { const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d'), q = g.createRadialGradient(32, 32, 2, 32, 32, 31); q.addColorStop(0, 'rgba(255,255,255,1)'); q.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = q; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c); })();
+  const bayG = new THREE.PlaneGeometry(1.25, 1.25).rotateX(-PI / 2), bayM = new THREE.MeshBasicMaterial({ map: lunak, color: 0x1d2a20, transparent: true, opacity: .38, depthWrite: false });
+  const bagian = fn => { const k = makeKit(THREE); fn(k); const m = new THREE.Mesh(k.geo('padat'), matV); return m; };
+  function rangka(b) {   // b: gambar badan, kaki, tangan + ukuran
+    const g = new THREE.Group(), m = new THREE.Group(), bay = new THREE.Mesh(bayG, bayM); bay.position.y = .13; g.add(bay, m); m.add(bagian(b.badan));
+    const sendi = (x, y, fn) => { const p = new THREE.Group(); p.position.set(x, y, 0); p.add(bagian(fn)); m.add(p); return p; };
+    const lL = sendi(-b.kx, b.ky, b.kaki), lR = sendi(b.kx, b.ky, b.kaki), aL = sendi(-b.tx, b.ty, b.tangan), aR = sendi(b.tx, b.ty, b.tangan);
+    const cup = bagian(k => k.cyl(.09, .07, .18, 0xffffff, 0, b.gy, -.1)), rok = bagian(k => k.box(.04, .04, .2, 0xffffff, 0, b.gy, -.16).box(.05, .05, .05, 0xff5a1f, 0, b.gy, -.28)); cup.visible = rok.visible = false; aR.add(cup, rok);
+    sc.add(g); return { g, m, lL, lR, aL, aR, cup, rok, bay, b, ph: Math.random() * 6, asap: null };
+  }
+  const RAMBUT = [0x3b2a1e, 0x1a1a2e, 0x7a4b30, 0x222222, 0x5a3825], KULIT = [0xf2c9a0, 0xe0ac7e, 0xc98d5e, 0xf5d5b3];
+  const AKS = [0x2b8cff, 0xffca1f, 0x45b08f, 0xe8433a, 0x8a5cf0, 0xffffff, 0x1f2937, 0xff8fb1], TK = 0xd97757;
+  const klod = (i, bos) => rangka({ kx: .25, ky: .4, tx: .56, ty: .98, gy: -.36, duduk: .16, renang: -.5, tinggi: 1.95,
+    badan: k => { const c = AKS[i % 8]; k.box(1, .86, .66, TK, 0, .86, 0, { r: .13 }).box(.11, .24, .04, 0x1c1210, -.2, .98, -.335, { ao: 0 }).box(.11, .24, .04, 0x1c1210, .2, .98, -.335, { ao: 0 }); [-.34, .34].forEach(x => k.box(.13, .07, .03, 0xf2a88c, x, .8, -.335, { ao: 0, r: 0 }));
+      if (bos) k.box(.7, .1, .5, 0xffca1f, 0, 1.34, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, -.26, 1.46, 0, { ao: 0 }).box(.14, .3, .14, 0xffca1f, 0, 1.5, 0, { ao: 0 }).box(.14, .22, .14, 0xffca1f, .26, 1.46, 0, { ao: 0 });
+      else if (i % 4 === 0) k.box(.86, .2, .6, c, 0, 1.36, 0, { r: .08, ao: 0 }).box(.7, .06, .3, c, 0, 1.3, -.42, { ao: 0 }); else if (i % 4 === 1) k.box(1.08, .16, .74, c, 0, .6, 0, { ao: 0 }).box(.18, .34, .1, c, .3, .44, -.36, { ao: 0 }); else if (i % 4 === 2) k.box(.14, .1, .14, 0x33363b, 0, 1.33, 0).box(1.02, .1, .14, 0x33363b, 0, 1.36, 0, { ao: 0 }).box(.14, .36, .34, c, -.55, 1.08, 0, { ao: 0 }).box(.14, .36, .34, c, .55, 1.08, 0, { ao: 0 }); else k.box(.06, .26, .06, 0x33363b, 0, 1.4, 0, { ao: 0 }).ball(.12, c, 0, 1.58, 0, { ao: 0 }); },
+    kaki: k => k.box(.24, .42, .3, 0xc4633f, 0, -.18, 0), tangan: k => k.box(.18, .44, .24, 0xc4633f, 0, -.16, 0) });
+  const BAJU = [0xff6b5e, 0x2f7de1, 0xffc530, 0x27a67a, 0xf2f2ee, 0x8a5cf0, 0xff8fb1, 0x2b2f3a], CLN = [0x2f3f63, 0x3a3a3f, 0x6b5a48, 0x26324a], KAIN = [0x2f9c95, 0xf3b6c4, 0x5b4bd6];
+  const kartun = (i, bos) => rangka({ kx: .16, ky: .52, tx: .4, ty: 1.08, gy: -.46, duduk: .04, renang: -.78, tinggi: 2.35,
+    badan: k => { const s = KULIT[(i * 3 + 1) % 4], h = RAMBUT[(i * 2 + (i >> 3)) % 5], c = bos ? 0x26324a : BAJU[i % 8], gaya = bos ? 0 : i % 8, baju = bos ? 9 : (i + (i >> 3)) % 4, a0 = { ao: 0 }, f = { ao: 0, r: 0 };
+      k.box(.64, .64, .44, c, 0, .84, 0, { r: .13 }).box(.6, .16, .42, CLN[i % 4], 0, .57, 0, { r: .05, ao: 0 }).cyl(.12, .14, .12, s, 0, 1.17, 0, a0);
+      if (baju === 0) k.box(.46, .2, .2, c, 0, 1.13, .2, { r: .08, ao: 0 }).box(.36, .18, .04, new THREE.Color(c).multiplyScalar(.78).getHex(), 0, .72, -.225, a0).box(.03, .2, .03, 0xffffff, -.08, 1, -.225, f).box(.03, .2, .03, 0xffffff, .08, 1, -.225, f);   // hoodie
+      else if (baju === 1) { [-.19, 0, .19].forEach(x => k.box(.08, .5, .02, i % 8 === 4 ? 0x2b2f3a : 0xffffff, x, .84, -.225, f)); k.box(.3, .06, .1, i % 8 === 4 ? 0x2b2f3a : 0xffffff, 0, 1.15, -.15, f); }   // jersey garis
+      else if (baju === 2) k.box(.24, .58, .03, 0xfffdf3, 0, .84, -.22, f).box(.05, .6, .05, 0x33363b, -.13, .84, -.225, f).box(.05, .6, .05, 0x33363b, .13, .84, -.225, f);   // jaket terbuka
+      else if (baju === 3) k.box(.65, .14, .45, i % 8 === 2 ? 0x2f7de1 : 0xffca1f, 0, .88, 0, { r: .03, ao: 0 }).box(.14, .14, .02, 0xffffff, .16, 1.03, -.225, f);   // kaos bergaris dada
+      else k.box(.22, .52, .03, 0xffffff, 0, .9, -.22, f).box(.07, .4, .03, 0xe8433a, 0, .92, -.24, f).box(.1, .1, .03, 0xffca1f, .22, 1, -.23, f);   // koordinator: jas + dasi
+      /* kepala + wajah */
+      k.ball(.49, s, 0, 1.62, 0, { dt: 3, sy: .95, sz: .95, ao: 0 }); [-1, 1].forEach(q => { k.ball(.13, 0xffffff, q * .17, 1.65, -.412, { dt: 2, sx: .82, sy: 1.12, sz: .4, ao: 0 }).ball(.07, 0x1a1a1a, q * .16, 1.64, -.452, { dt: 2, sy: 1.15, sz: .34, ao: 0 }).ball(.022, 0xffffff, q * .16 - .025, 1.675, -.478, a0).ball(.07, 0xff9d8a, q * .3, 1.49, -.345, { dt: 2, sy: .6, sz: .4, ao: 0 });
+        if (gaya !== 4) k.ball(.09, s, q * .48, 1.6, .02, { dt: 2, sx: .6, ao: 0 }); k.box(.055, .035, .03, 0x5a1f1a, q * .1, 1.432, -.425, { ...f, rz: q * .7 }); });
+      k.box(.17, .035, .03, 0x5a1f1a, 0, 1.412, -.432, f).ball(.045, new THREE.Color(s).multiplyScalar(.88).getHex(), 0, 1.55, -.468, { dt: 2, ao: 0 });
+      if (!bos && i % 3 === 0) { [-1, 1].forEach(q => [[0, .15], [0, -.15]].forEach(([x, y]) => k.box(.3, .03, .03, 0x1a1a1a, q * .17 + x, 1.65 + y, -.485, f))); [-.32, -.03, .03, .32].forEach(x => k.box(.03, .3, .03, 0x1a1a1a, x, 1.65, -.485, f)); }   // kacamata
+      /* rambut / penutup kepala */
+      const topi = (cl, z = .07) => k.ball(.53, cl, 0, 1.83, z, { dt: 3, sy: .74, ao: 0 });
+      if (gaya === 4) { const j = KAIN[(i >> 3) % 3]; k.ball(.56, j, 0, 1.63, .095, { dt: 3, ao: 0 }).ball(.43, j, 0, 1.13, .02, { dt: 2, sy: .42, ao: 0 }); }   // hijab
+      else if (gaya === 5) { const j = [0xe8433a, 0x2b2f3a, 0x27a67a][(i >> 3) % 3]; k.box(.84, .3, .2, h, 0, 1.6, .36, { r: .08, ao: 0 }); topi(j).box(.52, .05, .36, j, 0, 1.84, -.56, { r: .02, ao: 0 }).ball(.05, 0xffffff, 0, 2.23, .07, a0); }   // topi
+      else { topi(h);
+        if (gaya === 0) k.box(.5, .13, .2, h, .06, 1.95, -.33, { r: .05, ao: 0, rz: -.12 });
+        else if (gaya === 1) k.ball(.19, h, 0, 2.27, .1, { dt: 2, ao: 0 }).cyl(.12, .12, .06, 0xffca1f, 0, 2.17, .09, a0);
+        else if (gaya === 2) for (let a = 0; a < 11; a++) k.ball(.17, h, Math.cos(a * .5712) * .42, 1.98 + (a % 2) * .09, .08 + Math.sin(a * .5712) * .4, { ao: 0 }); 
+        else if (gaya === 3) k.box(1, .78, .34, h, 0, 1.44, .3, { r: .12, ao: 0 }); 
+        else if (gaya === 6) k.ball(.13, 0xff5fa2, 0, 1.92, .55, { dt: 2, ao: 0 }).ball(.19, h, 0, 1.68, .66, { dt: 2, sy: 1.6, ao: 0 });
+        else for (let a = 0; a < 5; a++) k.cyl(0, .12, .3, h, (a - 2) * .16, 2.24 - Math.abs(a - 2) * .05, -.04, { ao: 0, seg: 7, rz: -(a - 2) * .22 }); }
+      if (bos) k.box(1.06, .06, .1, 0x33363b, 0, 1.98, .02, { r: .02, ao: 0, rz: 0 }).box(.1, .24, .22, 0x5b4bd6, -.52, 1.64, 0, a0).box(.1, .24, .22, 0x5b4bd6, .52, 1.64, 0, a0).box(.05, .05, .4, 0x33363b, -.5, 1.48, -.22, f).ball(.05, 0x33363b, -.42, 1.46, -.44, a0); },   // headset
+    kaki: k => k.box(.25, .36, .28, CLN[i % 4], 0, -.16, 0, { r: .06 }).box(.28, .17, .44, bos ? 0x1a1a1a : [0xffffff, 0xff6b5e, 0xffca1f, 0x2b2f3a][(i + 1) % 4], 0, -.43, -.07, { r: .06 }),
+    tangan: k => k.box(.19, .34, .22, bos ? 0x26324a : BAJU[i % 8], 0, -.12, 0, { r: .06 }).ball(.115, KULIT[(i * 3 + 1) % 4], 0, -.38, 0, { dt: 2, ao: 0 }) });
+  const diam = f => { f.lL.rotation.x = f.lR.rotation.x = f.aL.rotation.x = f.aR.rotation.x = f.aL.rotation.z = f.aR.rotation.z = 0; f.m.position.y = 0; f.m.rotation.set(0, 0, 0); f.bay.visible = true; };
+  function pose(f, k, dt, t) {
+    diam(f); const s = f.ph, pegang = f.cup.visible || f.rok.visible;
+    if (k === 'walk') { f.ph += dt * 8; const w = Math.sin(f.ph) * .75; f.lL.rotation.x = w; f.lR.rotation.x = -w; f.aL.rotation.x = -w * .8; f.aR.rotation.x = pegang ? 1.1 : w * .8; f.m.position.y = Math.abs(Math.sin(f.ph)) * .08; f.m.rotation.z = Math.sin(f.ph) * .05; return; }
+    if (k === 'sit' || k === 'type') { f.m.position.y = f.b.duduk; f.lL.rotation.x = f.lR.rotation.x = 1.5; if (k === 'type') { f.aL.rotation.x = 1.2 + Math.sin(t * 13 + s) * .16; f.aR.rotation.x = 1.2 + Math.cos(t * 12 + s) * .16; f.m.rotation.y = Math.sin(t * .8 + s) * .07; f.m.position.y += Math.abs(Math.sin(t * 6.5 + s)) * .015; } else { f.aL.rotation.x = .5; f.aR.rotation.x = pegang ? 1.3 + Math.max(0, Math.sin(t * .9 + s)) * .9 : .5; f.m.rotation.y = Math.sin(t * .5 + s) * .16; } }
+    else if (k === 'swim') { f.m.position.y = f.b.renang + Math.sin(t * 2 + s) * .06; f.aL.rotation.x = 1.6 + Math.sin(t * 3 + s) * .8; f.aR.rotation.x = 1.6 - Math.sin(t * 3 + s) * .8; f.bay.visible = false; }
+    else if (k === 'bola') { const w = Math.max(0, Math.sin(t * 2.2 + (f.g.position.x > 67 ? PI : 0))); f.lR.rotation.x = w * 1.2; f.aL.rotation.x = w * .7; f.m.position.y = w * .05; }
+    else if (k === 'lambai') { f.aR.rotation.x = 0; f.aR.rotation.z = 2.5 + Math.sin(t * 7 + s) * .35; f.m.position.y = Math.abs(Math.sin(t * 2.6 + s)) * .1; }
+    else { f.aR.rotation.x = pegang ? 1.2 + Math.max(0, Math.sin(t * .9 + s)) * 1 : 0; f.m.rotation.y = Math.sin(t * .6 + s) * .22; f.m.position.y = Math.sin(t * 1.8 + s) * .012; }
+    
+  }
+
+const cam=new THREE.PerspectiveCamera(20,innerWidth/innerHeight,1,500); const q=new URLSearchParams(location.search), ph=+(q.get('ph')||.74), n=+(q.get('n')||24), kol=+(q.get('kol')||9);
+const P=(q.get('pose')||'stand').split(',');
+for(let i=-1;i<n;i++){ const f=i<0?kartun(3,true):kartun(i); const j=i+1; f.g.position.set((j%kol-(kol-1)/2)*1.9,0,(Math.floor(j/kol))*3.4); f.g.rotation.y=PI+(+(q.get('ry')||0)); f.ph=1; pose(f,P[j%P.length],.02,1.3); if(P[j%P.length]==='type'){const k=makeKit(THREE);k.box(1.5,.1,1.05,0xf0d9ae,0,.8,0).box(.6,.12,.56,0x3f6fb0,0,.5,.88).box(.6,.62,.12,0x3f6fb0,0,.88,1.2);const m=new THREE.Mesh(k.geo('padat'),matV);const g=new THREE.Group();g.position.copy(f.g.position);g.rotation.y=f.g.rotation.y;m.position.z=-.88;g.add(m);sc.add(g);} }
+const R=+(q.get('r')||48), z0=Math.floor(n/kol)*1.7; cam.position.set(0,Math.cos(ph)*R+1,z0+Math.sin(ph)*R); cam.lookAt(0,1,z0);
+const r=new THREE.WebGLRenderer({canvas:document.querySelector('canvas')}); r.setSize(innerWidth,innerHeight); r.render(sc,cam);
+}catch(e){document.body.append(e.stack)}
+</script>
