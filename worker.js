@@ -76,6 +76,8 @@ async function adminIngat(e, tok) {
 const lower = o => Array.isArray(o) ? o.map(lower) : o && typeof o === 'object' ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, k === 'type' ? String(v).toLowerCase() : lower(v)])) : o;
 const oa = d => ({ type: 'function', function: { name: d.name, description: d.description, parameters: d.parameters ? lower(d.parameters) : { type: 'object', properties: {} } } });
 
+// Batas waktu satu panggilan model. Hanya diisi untuk chat (BATAS_CHAT): Gemini kadang diam sampai 125 dtk, sedangkan HP memutus sambungan lebih dulu.
+const BATAS_CHAT = 15000, batas = e => e.BATAS_MS ? { signal: AbortSignal.timeout(e.BATAS_MS) } : {};
 async function gemini(e, msgs, decl) {
   const contents = [];
   for (const m of msgs.filter(m => m.role !== 'system')) {
@@ -83,7 +85,7 @@ async function gemini(e, msgs, decl) {
     else if (m.tool_calls) contents.push({ role: 'model', parts: m.raw || m.tool_calls.map(c => ({ functionCall: { name: c.name, args: c.args } })) });
     else contents.push({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: String(m.content) }] });
   }
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${e.GEMINI_MODEL}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': String(e.GEMINI_API_KEY).trim(), 'Content-Type': 'application/json' },
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${e.GEMINI_MODEL}:generateContent`, { method: 'POST', ...batas(e), headers: { 'x-goog-api-key': String(e.GEMINI_API_KEY).trim(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ systemInstruction: { parts: [{ text: msgs[0].content }] }, contents: contents.map(({ role, parts }) => ({ role, parts })), ...(decl?.length ? { tools: [{ functionDeclarations: decl }] } : {}) }) });
   if (!r.ok) throw new Error('gemini ' + r.status + ' ' + (await r.text()).slice(0, 140));
   const parts = (await r.json()).candidates?.[0]?.content?.parts || [];
@@ -99,7 +101,7 @@ async function oai(nama, url, key, model, msgs, decl, ms) {
   const m = (await r.json()).choices?.[0]?.message || {};
   return { text: (typeof m.content === 'string' ? m.content : '').trim(), calls: (m.tool_calls || []).map(c => { let a = {}; try { a = JSON.parse(c.function.arguments || '{}'); } catch { } return { id: c.id, name: c.function.name, args: a }; }) };
 }
-const groq = (e, msgs, decl) => oai('groq', 'https://api.groq.com/openai/v1/chat/completions', e.GROQ_API_KEY, e.GROQ_MODEL, msgs, decl);
+const groq = (e, msgs, decl) => oai('groq', 'https://api.groq.com/openai/v1/chat/completions', e.GROQ_API_KEY, e.GROQ_MODEL, msgs, decl, e.BATAS_MS);
 // BansosAI (gateway pihak ketiga, TIDAK resmi): hanya dipakai untuk tugas "aman" (konten/pemasaran tanpa data pelanggan), batas waktu 30 dtk karena gateway kurang stabil.
 const bansos = (e, msgs, decl) => oai('bansos', String(e.BANSOS_BASE || 'https://api.bansosai.app/v1').replace(/\/+$/, '') + '/chat/completions', e.BANSOS_API_KEY, e.BANSOS_MODEL, msgs, decl, 30000);
 async function cfai(e, msgs) {
@@ -778,7 +780,7 @@ export default {
       const { messages = [], readonly = false, check = true } = await req.json();
       const decl = readonly ? DECL.filter(d => READ.includes(d.name)) : DECL;
       const tk = e.FIREBASE_SA ? await saToken(e).catch(() => tok) : tok;   // admin sudah diverifikasi; service account dipakai agar koleksi aiAgents/aiTasks selalu terbaca
-      const u0 = USED, r = await chatAsk(e, tk, messages, decl, check);
+      const u0 = USED, r = await chatAsk(Object.assign(Object.create(e), { BATAS_MS: BATAS_CHAT }), tk, messages, decl, check);   // model yang diam dilewati, lanjut ke model berikutnya
       if (USED > u0 && e.FIREBASE_SA) ctx.waitUntil(bump(e, USED - u0, wibNow().toISOString().slice(0, 10)));
       if (e.FIREBASE_SA && !readonly && !r.cached) ctx.waitUntil(add(e, tk, 'aiTasks', { agent: 'CHAT', label: String([...messages].reverse().find(m => m.role === 'user')?.text || '').slice(0, 80), hasil: String(r.reply || r.error || '').slice(0, 1500), flag: !!r.error, langkah: (r.log || []).filter(x => /^\w+:\w+$/.test(x)).join(', '), cek: JSON.stringify(r.cek || '') }).catch(() => { }));   // jejak tugas dari chat
       return r.error ? out(r, 502) : out(r);
