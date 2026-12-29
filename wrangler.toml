@@ -25,6 +25,9 @@ AI_DAILY_CAP = "120"                        # anggaran panggilan AI/hari untuk t
 # Rahasia: npx wrangler secret put GEMINI_API_KEY
 
 # Akun Cloudflare yang angkanya dibaca halaman Pemakaian Kuota (nama:id akun, bukan rahasia). Baru terbaca setelah secret CF_ANALYTICS_TOKEN diisi, lihat pemakaian.js
+# Akun kota (bolasepak) opsional: dua secret, CF_ANALYTICS_TOKEN_KOTA dan CF_AKUN_KOTA (id akunnya)
+# Proyek Firebase yang pemakaiannya dibaca (nama:id proyek). Akun layanan FIREBASE_SA perlu peran Monitoring Viewer di tiap proyek.
+FB_PROYEK = "toko:fvcktherules-store,keuangan:keuangan-fvck,jurnal:fvck-journal,kota:city-fucktherules"
 CF_AKUN = "toko:4c06482e5f8164e5177015359b3654fb,wfactory:f00de372c0aef12aece8e46edcd2a85b"
 
 [ai]

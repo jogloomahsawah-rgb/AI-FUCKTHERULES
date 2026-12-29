@@ -42,7 +42,7 @@ test('kepala Groq', () => {
 });
 test('tanpa rahasia apa pun: status belum, tidak ada permintaan keluar', async () => {
   const v = await pemakaian({}, alat, T);
-  assert.equal(v.cloudflare.status, 'belum'); assert.equal(v.coba.status, 'belum'); assert.equal(v.firestore.toko.status, 'belum'); assert.equal(v.anggaran.terpakai, 12); assert.equal(minta.length, 0);
+  assert.equal(v.cloudflare.status, 'belum'); assert.equal(v.coba.status, 'belum'); assert.deepEqual(v.firestore, {}); assert.equal(v.emailSa, null); assert.equal(v.anggaran.terpakai, 12); assert.equal(minta.length, 0);
 });
 test('Cloudflare: angka dijumlah per akun, satu akun ditolak tidak merusak yang lain, disimpan 5 menit', async () => {
   const a = 'a'.repeat(32), b = 'b'.repeat(32), e = { CF_ANALYTICS_TOKEN: 'rahasia', CF_AKUN: `toko:${a},wfactory:${b}` };
@@ -58,7 +58,20 @@ test('Firestore: dijumlah dari Cloud Monitoring, 403 menjadi ditolak', async () 
   jawab = u => J({ timeSeries: [{ points: [{ value: { int64Value: u.includes('read_count') ? '120' : '4' } }] }] });
   let v = await pemakaian(e, alat, T); assert.deepEqual(v.firestore.toko, { status: 'ok', projek: 'p', baca: 120, tulis: 4, hapus: 4 });
   assert.match(decodeURIComponent(minta[0][0]), /interval.startTime=2026-12-29T08:00:00.000Z/);
+  assert.deepEqual(Object.keys(v.firestore), ['toko']);
   lupakan(); jawab = () => J({}, 403); v = await pemakaian(e, alat, T); assert.equal(v.firestore.toko.status, 'ditolak'); assert.ok(!JSON.stringify(v).includes('RAHASIA'));
+});
+test('Firestore: satu akun layanan membaca semua proyek, yang ditolak atau mati tidak merusak yang lain', async () => {
+  const e = { FIREBASE_SA: '{"project_id":"a","client_email":"sa@tes","private_key":"RAHASIA"}', FB_PROYEK: 'toko:a,jurnal:b,kota:c' };
+  jawab = u => u.includes('/projects/a/') ? J({ timeSeries: [{ points: [{ value: { int64Value: '7' } }] }] }) : u.includes('/projects/b/') ? J({ error: {} }, 403) : J({ error: { details: [{ reason: 'SERVICE_DISABLED' }] } }, 403);
+  const v = await pemakaian(e, alat, T);
+  assert.equal(v.firestore.toko.baca, 7); assert.equal(v.firestore.jurnal.status, 'ditolak'); assert.equal(v.firestore.kota.status, 'mati'); assert.equal(v.emailSa, 'sa@tes'); assert.ok(!JSON.stringify(v).includes('RAHASIA'));
+  lupakan(); assert.deepEqual((await pemakaian(e, { ...alat, saToken: async () => { throw new Error('x'); } }, T)).firestore, {});
+});
+test('Cloudflare: akun kota memakai tokennya sendiri dan bisa jalan sendirian', async () => {
+  const c = 'c'.repeat(32); jawab = () => J({ data: { viewer: { accounts: [cfIsi] } }, errors: null });
+  const v = await pemakaian({ CF_AKUN: 'toko:' + 'a'.repeat(32), CF_AKUN_KOTA: c, CF_ANALYTICS_TOKEN_KOTA: 'tk' }, alat, T);
+  assert.deepEqual(Object.keys(v.cloudflare.akun), ['kota']); assert.equal(minta[0][1].headers.Authorization, 'Bearer tk');
 });
 test('rute /pemakaian: bukan admin 403, admin 200 dengan CORS admin', async () => {
   const e = { ALLOWED_ORIGINS: 'https://admin.tes', ADMIN_EMAILS: 'a@tes', FIREBASE_API_KEY: 'k' };
