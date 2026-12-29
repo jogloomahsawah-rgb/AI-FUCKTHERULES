@@ -1,4 +1,5 @@
 // FVCKTHERULES AI - Cloudflare Worker (gratis). Agen: tool + memori + tugas rutin + persetujuan yang BISA dieksekusi (aksi internal saja).
+import { pemakaian, catat, kepalaGroq } from './pemakaian.js';
 const FS = e => `https://firestore.googleapis.com/v1/projects/${e.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 
 // Firestore REST <-> JS
@@ -92,11 +93,13 @@ async function gemini(e, msgs, decl) {
   return { text: parts.map(p => p.text || '').join('').trim(), calls: parts.filter(p => p.functionCall).map((p, i) => ({ id: 'g' + i, name: p.functionCall.name, args: p.functionCall.args || {} })), raw: parts };
 }
 // Penyedia berformat OpenAI (groq, bansos). Satu fungsi, nama & kunci berbeda.
+const SISA = {};
 async function oai(nama, url, key, model, msgs, decl, ms) {
   const messages = msgs.map(m => m.role === 'tool' ? { role: 'tool', tool_call_id: m.tool_call_id, content: JSON.stringify(m.content) }
     : m.tool_calls ? { role: 'assistant', content: m.content || null, tool_calls: m.tool_calls.map(c => ({ id: c.id, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } })) } : { role: m.role, content: String(m.content) });
   const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + String(key).trim(), 'Content-Type': 'application/json' }, ...(ms ? { signal: AbortSignal.timeout(ms) } : {}),
     body: JSON.stringify({ model, messages, ...(decl?.length ? { tools: decl.map(oa) } : {}) }) });
+  if (nama === 'groq') SISA.groq = kepalaGroq(r.headers) || SISA.groq;   // jatah harian Groq, untuk halaman Pemakaian Kuota
   if (!r.ok) throw new Error(nama + ' ' + r.status + ' ' + (await r.text()).slice(0, 140));
   const m = (await r.json()).choices?.[0]?.message || {};
   return { text: (typeof m.content === 'string' ? m.content : '').trim(), calls: (m.tool_calls || []).map(c => { let a = {}; try { a = JSON.parse(c.function.arguments || '{}'); } catch { } return { id: c.id, name: c.function.name, args: a }; }) };
@@ -111,7 +114,7 @@ async function cfai(e, msgs) {
 }
 const P = { gemini, groq, bansos, cfai };
 let USED = 0;   // jumlah panggilan model sejak isolate hidup (dipakai menghitung anggaran harian)
-for (const k of Object.keys(P)) { const f = P[k]; P[k] = (...a) => { USED++; return f(...a); }; }
+for (const k of Object.keys(P)) { const f = P[k]; P[k] = async (...a) => { USED++; let ok = false; try { const r = await f(...a); ok = true; return r; } finally { await catat(a[0].CLAUDE_DB, k, ok, SISA[k]); } }; }
 const has = (e, k) => k === 'gemini' ? !!e.GEMINI_API_KEY : k === 'groq' ? !!e.GROQ_API_KEY : k === 'bansos' ? !!e.BANSOS_API_KEY && e.BANSOS_SCOPE !== 'off' : !!e.AI;
 
 // Jalankan satu model dengan tool. Tool selalu dieksekusi KODE kita, apa pun modelnya.
@@ -181,17 +184,17 @@ const hash = o => { let h = 5381; for (const c of JSON.stringify(o)) h = (h * 33
 // Service account -> access token (untuk cron, tanpa login manusia)
 const SATS = {};   // cache token per secret (toko & keuangan)
 const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-async function saToken(e, which = 'FIREBASE_SA') {
-  const c = SATS[which]; if (c && Date.now() < c.t) return c.v;
+async function saToken(e, which = 'FIREBASE_SA', scope = 'https://www.googleapis.com/auth/datastore') {
+  const kunci = which + ' ' + scope, c = SATS[kunci]; if (c && Date.now() < c.t) return c.v;
   const sa = JSON.parse(e[which]), iat = Math.floor(Date.now() / 1000), enc = s => b64u(new TextEncoder().encode(s));
-  const unsigned = enc(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + enc(JSON.stringify({ iss: sa.client_email, scope: 'https://www.googleapis.com/auth/datastore', aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 }));
+  const unsigned = enc(JSON.stringify({ alg: 'RS256', typ: 'JWT' })) + '.' + enc(JSON.stringify({ iss: sa.client_email, scope, aud: 'https://oauth2.googleapis.com/token', iat, exp: iat + 3600 }));
   const der = Uint8Array.from(atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')), c => c.charCodeAt(0));
   const key = await crypto.subtle.importKey('pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign']);
   const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
   const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: 'grant_type=' + encodeURIComponent('urn:ietf:params:oauth:grant-type:jwt-bearer') + '&assertion=' + unsigned + '.' + b64u(sig) });
   if (!r.ok) throw new Error('service account ditolak: ' + r.status);
-  const v = (await r.json()).access_token; SATS[which] = { v, t: Date.now() + 3300e3 }; return v;
+  const v = (await r.json()).access_token; SATS[kunci] = { v, t: Date.now() + 3300e3 }; return v;
 }
 async function setDoc(e, tok, col, id, data) {
   chk(col); const fields = Object.fromEntries(Object.entries(data).map(([k, v]) => [k, toV(v)]));
@@ -687,9 +690,10 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (path === '/status' && req.method === 'GET') return out(await statusBody(e));                         // publik, aman
-      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' || path === '/duet' ? adminIngat : admin)(e, tok);
+      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' || path === '/duet' || path === '/pemakaian' ? adminIngat : admin)(e, tok);
       if (!em) return out({ error: 'Bukan admin' }, 403);
       if (path === '/me' && req.method === 'GET') return out({ ok: true, email: em, penyedia: { gemini: has(e, 'gemini'), groq: has(e, 'groq'), bansos: has(e, 'bansos'), cfai: has(e, 'cfai') }, sa: !!e.FIREBASE_SA, keuangan: !!e.FIREBASE_SA_KEUANGAN, aksi_otomatis: Object.keys(EXEC) });   // gerbang kantor (aichat.js) + cek koneksi
+      if (path === '/pemakaian' && req.method === 'GET') return out(await pemakaian(e, { saToken, anggaran: async () => (await statusBody(e)).anggaran_ai, punya: Object.fromEntries(['gemini', 'groq', 'bansos', 'cfai'].map(k => [k, has(e, k)])) }));   // halaman Pemakaian Kuota di admin, lihat pemakaian.js
       /* Kantor Claude. D1: tabel thread (id, judul, state, aktif, peran, langkah) ditulis langsung oleh tiap thread Claude; tabel meta: proyek, mode, catatan.
          mode = seberapa sering thread melapor: mati | mulai (saat mulai + berhenti) | 10 | 5 (ditambah tiap sekian menit). catatan = nyala | mati, yang sudah dicatat di memori proyek Claude.
          Situs hanya membaca + mengganti mode, khusus admin. Membaca tidak memakai token Claude.
