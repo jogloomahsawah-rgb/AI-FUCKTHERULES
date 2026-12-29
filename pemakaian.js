@@ -70,13 +70,15 @@ export function ringkasCf(x) {
     menitRakit: jumlah(x.rakit, v => v.sum.buildMinutes)
   };
 }
+const pasangan = s => String(s || '').split(',').map(x => x.trim().split(':')).filter(a => a[0] && a[1]);
+// Akun kota (bolasepak) milik login Cloudflare lain, jadi tokennya sendiri. Dua-duanya secret supaya tidak terhapus saat Worker diterbitkan ulang.
 async function cloudflare(e, t) {
-  const akun = String(e.CF_AKUN || '').split(',').map(s => s.trim().split(':')).filter(a => /^[0-9a-f]{32}$/.test(a[1] || ''));
-  if (!e.CF_ANALYTICS_TOKEN || !akun.length) return { status: 'belum' };
+  const akun = [...(e.CF_ANALYTICS_TOKEN ? pasangan(e.CF_AKUN).map(a => [...a, e.CF_ANALYTICS_TOKEN]) : []), ...(e.CF_ANALYTICS_TOKEN_KOTA && e.CF_AKUN_KOTA ? [['kota', String(e.CF_AKUN_KOTA).trim(), e.CF_ANALYTICS_TOKEN_KOTA]] : [])].filter(a => /^[0-9a-f]{32}$/.test(a[1]));
+  if (!akun.length) return { status: 'belum' };
   const hari = hariDi('UTC', t), isi = {};
-  await Promise.all(akun.map(async ([nama, id]) => {
+  await Promise.all(akun.map(async ([nama, id, token]) => {
     try {
-      const r = await fetch('https://api.cloudflare.com/client/v4/graphql', { method: 'POST', signal: AbortSignal.timeout(12000), headers: { Authorization: 'Bearer ' + String(e.CF_ANALYTICS_TOKEN).trim(), 'Content-Type': 'application/json' },
+      const r = await fetch('https://api.cloudflare.com/client/v4/graphql', { method: 'POST', signal: AbortSignal.timeout(12000), headers: { Authorization: 'Bearer ' + String(token).trim(), 'Content-Type': 'application/json' },
         body: JSON.stringify({ query: TANYA_CF, variables: { a: id, h: hari, t: hari + 'T00:00:00Z', b: hari.slice(0, 8) + '01' } }) });
       const d = await r.json().catch(() => ({})), x = d.data && d.data.viewer && d.data.viewer.accounts && d.data.viewer.accounts[0];
       if (!r.ok || !x || (d.errors && d.errors.length)) { console.error('cloudflare analytics', nama, r.status, String(d.errors && d.errors[0] && d.errors[0].message).slice(0, 160)); isi[nama] = { status: r.status === 401 || r.status === 403 || /auth|not authorized/i.test(JSON.stringify(d.errors || '')) ? 'ditolak' : 'gagal' }; return; }
@@ -86,22 +88,27 @@ async function cloudflare(e, t) {
   return { status: 'ok', akun: isi };
 }
 
-/* Firestore: angka dari Cloud Monitoring, dihitung sejak tengah malam waktu Pasifik (saat jatah Spark direset). Butuh peran "Monitoring Viewer" di akun layanan. */
+/* Firestore: angka dari Cloud Monitoring, dihitung sejak tengah malam waktu Pasifik (saat jatah Spark direset). 
+   Satu akun layanan (FIREBASE_SA, milik proyek toko) membaca semua proyek di FB_PROYEK. Pemilik cukup memberi emailnya peran "Monitoring Viewer" di tiap proyek. */
 export function awalHariPasifik(t = Date.now()) {
   const jam = x => Number(new Date(x).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }));
   let x = Math.floor(t / 36e5) * 36e5;
   for (let i = 0; i < 26 && jam(x) !== 0; i++) x -= 36e5;
   return x;
 }
-async function firestore(e, rahasia, saToken, t) {
-  if (!e[rahasia]) return { status: 'belum' };
-  const projek = JSON.parse(e[rahasia]).project_id, tok = await saToken(e, rahasia, 'https://www.googleapis.com/auth/monitoring.read');
+async function firestoreSemua(e, saToken, t) {
+  if (!e.FIREBASE_SA) return {};
+  const sa = JSON.parse(e.FIREBASE_SA), daftar = pasangan(e.FB_PROYEK), tok = await saToken(e, 'FIREBASE_SA', 'https://www.googleapis.com/auth/monitoring.read');
+  if (!daftar.length) daftar.push(['toko', sa.project_id]);
+  return Object.fromEntries(await Promise.all(daftar.map(async ([nama, projek]) => [nama, await firestore(projek, tok, t).catch(() => ({ status: 'gagal', projek }))])));
+}
+async function firestore(projek, tok, t) {
   const mulai = awalHariPasifik(t), detik = Math.max(60, Math.ceil((t - mulai) / 1000)), isi = {};
   let status = 'ok';
   await Promise.all([['baca', 'read_count'], ['tulis', 'write_count'], ['hapus', 'delete_count']].map(async ([k, m]) => {
     const q = new URLSearchParams({ filter: `metric.type="firestore.googleapis.com/document/${m}"`, 'interval.startTime': new Date(mulai).toISOString(), 'interval.endTime': new Date(t).toISOString(), 'aggregation.alignmentPeriod': detik + 's', 'aggregation.perSeriesAligner': 'ALIGN_SUM', 'aggregation.crossSeriesReducer': 'REDUCE_SUM' });
     const r = await fetch(`https://monitoring.googleapis.com/v3/projects/${projek}/timeSeries?${q}`, { headers: { Authorization: 'Bearer ' + tok }, signal: AbortSignal.timeout(12000) });
-    if (!r.ok) { status = r.status === 401 || r.status === 403 ? 'ditolak' : 'gagal'; return; }
+    if (!r.ok) { const s = await r.text().catch(() => ''); status = /SERVICE_DISABLED/.test(s) ? 'mati' : r.status === 401 || r.status === 403 ? 'ditolak' : 'gagal'; return; }   // mati = Cloud Monitoring API belum dinyalakan di proyek toko
     const d = await r.json();
     isi[k] = jumlah((d.timeSeries || []).flatMap(s => s.points || []), p => p.value.int64Value ?? p.value.doubleValue);
   }));
@@ -112,12 +119,13 @@ let SIMPAN = { t: 0, v: null };   // 5 menit per isolate: membuka halaman berula
 export async function pemakaian(e, { saToken, anggaran, punya }, t = Date.now()) {
   if (SIMPAN.v && t - SIMPAN.t < 3e5) return SIMPAN.v;
   const aman = async (n, f) => { try { return await f(); } catch (x) { console.error('pemakaian', n, String(x && x.message).slice(0, 160)); return { status: 'gagal' }; } };
-  const [cf, ai, coba, toko, keuangan, jatah] = await Promise.all([
+  const [cf, ai, coba, fb, jatah] = await Promise.all([
     aman('cloudflare', () => cloudflare(e, t)), aman('ai', () => hitunganAi(e.CLAUDE_DB, t)), aman('coba', () => cobaBaju(e.COBA_DB, t)),
-    aman('firestore toko', () => firestore(e, 'FIREBASE_SA', saToken, t)), aman('firestore keuangan', () => firestore(e, 'FIREBASE_SA_KEUANGAN', saToken, t)),
+    aman('firestore', () => firestoreSemua(e, saToken, t)),
     aman('anggaran', async () => ({ status: 'ok', ...await anggaran() }))
   ]);
-  const v = { waktu: t, cloudflare: cf, ai, coba, firestore: { toko, keuangan }, anggaran: jatah, penyedia: punya };
+  let emailSa = null; try { emailSa = JSON.parse(e.FIREBASE_SA).client_email || null; } catch { /* belum diisi */ }   // bukan rahasia: hanya untuk disalin admin ke menu IAM
+  const v = { waktu: t, cloudflare: cf, ai, coba, firestore: fb.status ? {} : fb, emailSa, anggaran: jatah, penyedia: punya };
   SIMPAN = { t, v }; return v;
 }
 export const lupakan = () => { SIMPAN = { t: 0, v: null }; };   // untuk tes
