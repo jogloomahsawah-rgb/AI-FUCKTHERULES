@@ -61,6 +61,11 @@ test('Firestore: dijumlah dari Cloud Monitoring, 403 menjadi ditolak', async () 
   assert.deepEqual(Object.keys(v.firestore), ['toko']);
   lupakan(); jawab = () => J({}, 403); v = await pemakaian(e, alat, T); assert.equal(v.firestore.toko.status, 'ditolak'); assert.ok(!JSON.stringify(v).includes('RAHASIA'));
 });
+test('Firestore: ditolak karena tagihan dibedakan dari ditolak karena izin, kodenya ikut', async () => {
+  const e = { FIREBASE_SA: JSON.stringify({ project_id: 'a', client_email: 'sa@tes', private_key: 'RAHASIA' }), FB_PROYEK: 'toko:a,jurnal:b,kota:c' };
+  lupakan(); jawab = u => u.includes('/projects/a/') ? J({ error: { message: 'This API method requires billing to be enabled.', details: [{ reason: 'BILLING_DISABLED' }] } }, 403) : u.includes('/projects/b/') ? J({ error: { message: 'Permission denied' } }, 403) : J({}, 500);
+  const v = await pemakaian(e, alat, T); assert.deepEqual(['toko', 'jurnal', 'kota'].map(k => [v.firestore[k].status, v.firestore[k].kode]), [['tagihan', 403], ['ditolak', 403], ['gagal', 500]]); assert.equal(v.firestore.jurnal.alasan, 'Permission denied');
+});
 test('Firestore: satu akun layanan membaca semua proyek, yang ditolak atau mati tidak merusak yang lain', async () => {
   const e = { FIREBASE_SA: '{"project_id":"a","client_email":"sa@tes","private_key":"RAHASIA"}', FB_PROYEK: 'toko:a,jurnal:b,kota:c' };
   jawab = u => u.includes('/projects/a/') ? J({ timeSeries: [{ points: [{ value: { int64Value: '7' } }] }] }) : u.includes('/projects/b/') ? J({ error: {} }, 403) : J({ error: { details: [{ reason: 'SERVICE_DISABLED' }] } }, 403);
