@@ -24,6 +24,9 @@ JOURNAL_PROJECT_ID = "fvck-journal"                  # Firebase Jurnal (baca art
 AI_DAILY_CAP = "120"                        # anggaran panggilan AI/hari untuk tugas terjadwal; lewat ini jalan tanpa AI (chat tetap jalan)                           # "off" untuk mematikan pemeriksaan silang
 # Rahasia: npx wrangler secret put GEMINI_API_KEY
 
+# Akun Cloudflare yang angkanya dibaca halaman Pemakaian Kuota (nama:id akun, bukan rahasia). Baru terbaca setelah secret CF_ANALYTICS_TOKEN diisi, lihat pemakaian.js
+CF_AKUN = "toko:4c06482e5f8164e5177015359b3654fb,wfactory:f00de372c0aef12aece8e46edcd2a85b"
+
 [ai]
 binding = "AI"   # Workers AI (gratis dalam kuota akun Cloudflare)
 # Rahasia: npx wrangler secret put GROQ_API_KEY
@@ -37,3 +40,9 @@ crons = ["*/15 * * * *"]   # pemicu jadwal agen (satu saja, gratis)
 binding = "CLAUDE_DB"
 database_name = "fvck-ai-claude-status"
 database_id = "378d87f3-9423-4354-9a68-cf6958632ab2"
+
+# Angka pemakaian "Coba di badanmu" (Worker fvck-coba-foto). Di sini hanya dibaca, untuk halaman Pemakaian Kuota di admin.
+[[d1_databases]]
+binding = "COBA_DB"
+database_name = "fvck-coba-foto"
+database_id = "f7573645-d284-4849-8f43-29b36d065671"
