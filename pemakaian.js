@@ -89,7 +89,7 @@ async function cloudflare(e, t) {
 }
 
 /* Firestore: angka dari Cloud Monitoring, dihitung sejak tengah malam waktu Pasifik (saat jatah Spark direset). 
-   Satu akun layanan (FIREBASE_SA, milik proyek toko) membaca semua proyek di FB_PROYEK. Pemilik cukup memberi emailnya peran "Monitoring Viewer" di tiap proyek. */
+   Satu akun layanan (FIREBASE_SA, milik proyek toko) membaca semua proyek di FB_PROYEK. Pemilik memberi emailnya peran "Monitoring Viewer" di tiap proyek. */
 export function awalHariPasifik(t = Date.now()) {
   const jam = x => Number(new Date(x).toLocaleString('en-US', { timeZone: 'America/Los_Angeles', hour: 'numeric', hourCycle: 'h23' }));
   let x = Math.floor(t / 36e5) * 36e5;
@@ -104,15 +104,19 @@ async function firestoreSemua(e, saToken, t) {
 }
 async function firestore(projek, tok, t) {
   const mulai = awalHariPasifik(t), detik = Math.max(60, Math.ceil((t - mulai) / 1000)), isi = {};
-  let status = 'ok';
+  let status = 'ok', kode = 0, alasan = '';
   await Promise.all([['baca', 'read_count'], ['tulis', 'write_count'], ['hapus', 'delete_count']].map(async ([k, m]) => {
     const q = new URLSearchParams({ filter: `metric.type="firestore.googleapis.com/document/${m}"`, 'interval.startTime': new Date(mulai).toISOString(), 'interval.endTime': new Date(t).toISOString(), 'aggregation.alignmentPeriod': detik + 's', 'aggregation.perSeriesAligner': 'ALIGN_SUM', 'aggregation.crossSeriesReducer': 'REDUCE_SUM' });
     const r = await fetch(`https://monitoring.googleapis.com/v3/projects/${projek}/timeSeries?${q}`, { headers: { Authorization: 'Bearer ' + tok }, signal: AbortSignal.timeout(12000) });
-    if (!r.ok) { const s = await r.text().catch(() => ''); status = /SERVICE_DISABLED/.test(s) ? 'mati' : r.status === 401 || r.status === 403 ? 'ditolak' : 'gagal'; return; }   // mati = Cloud Monitoring API belum dinyalakan di proyek toko
+    if (!r.ok) {   // mati = Cloud Monitoring API belum dinyalakan di proyek toko. tagihan = Google hanya melayani akun layanan kalau proyeknya memasang tagihan (Blaze), jadi izin saja tidak cukup
+      const s = await r.text().catch(() => ''); kode = r.status; try { alasan = String(JSON.parse(s).error.message || '').slice(0, 200); } catch { /* bukan JSON */ }
+      status = /SERVICE_DISABLED/.test(s) ? 'mati' : /BILLING_DISABLED|billing/i.test(s) ? 'tagihan' : kode === 401 || kode === 403 ? 'ditolak' : 'gagal';
+      return;
+    }
     const d = await r.json();
     isi[k] = jumlah((d.timeSeries || []).flatMap(s => s.points || []), p => p.value.int64Value ?? p.value.doubleValue);
   }));
-  return status === 'ok' ? { status, projek, ...isi } : { status, projek };
+  return status === 'ok' ? { status, projek, ...isi } : { status, projek, kode, alasan };
 }
 
 let SIMPAN = { t: 0, v: null };   // 5 menit per isolate: membuka halaman berulang kali tidak ikut menghabiskan kuota
