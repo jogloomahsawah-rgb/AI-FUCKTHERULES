@@ -1,5 +1,6 @@
 // FVCKTHERULES AI - Cloudflare Worker (gratis). Agen: tool + memori + tugas rutin + persetujuan yang BISA dieksekusi (aksi internal saja).
 import { pemakaian, catat, kepalaGroq } from './pemakaian.js';
+import * as OB from './obrolan.js';
 const FS = e => `https://firestore.googleapis.com/v1/projects/${e.FIREBASE_PROJECT_ID}/databases/(default)/documents`;
 
 // Firestore REST <-> JS
@@ -66,7 +67,7 @@ async function admin(e, tok) {
   return u && u.emailVerified && e.ADMIN_EMAILS.split(',').includes(u.email) ? u.email : null;
 }
 
-// Khusus GET /claude dan /duet yang dibaca tiap beberapa detik: hasil cek admin diingat 5 menit supaya tidak bertanya ke Google terus.
+// Khusus /claude, /duet, dan /obrolan yang dibaca tiap beberapa detik: hasil cek admin diingat 5 menit supaya tidak bertanya ke Google terus.
 const INGAT = new Map();
 async function adminIngat(e, tok) {
   const c = INGAT.get(tok); if (c && c.sampai > Date.now()) return c.em;
@@ -690,7 +691,7 @@ export default {
     if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
     try {
       if (path === '/status' && req.method === 'GET') return out(await statusBody(e));                         // publik, aman
-      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' || path === '/duet' || path === '/pemakaian' ? adminIngat : admin)(e, tok);
+      const tok = (req.headers.get('Authorization') || '').slice(7), em = tok && await (path === '/claude' || path === '/duet' || path === '/pemakaian' || path === '/obrolan' ? adminIngat : admin)(e, tok);
       if (!em) return out({ error: 'Bukan admin' }, 403);
       if (path === '/me' && req.method === 'GET') return out({ ok: true, email: em, penyedia: { gemini: has(e, 'gemini'), groq: has(e, 'groq'), bansos: has(e, 'bansos'), cfai: has(e, 'cfai') }, sa: !!e.FIREBASE_SA, keuangan: !!e.FIREBASE_SA_KEUANGAN, aksi_otomatis: Object.keys(EXEC) });   // gerbang kantor (aichat.js) + cek koneksi
       if (path === '/pemakaian' && req.method === 'GET') return out(await pemakaian(e, { saToken, anggaran: async () => (await statusBody(e)).anggaran_ai, punya: Object.fromEntries(['gemini', 'groq', 'bansos', 'cfai'].map(k => [k, has(e, k)])) }));   // halaman Pemakaian Kuota di admin, lihat pemakaian.js
@@ -713,6 +714,12 @@ export default {
           const [M, T, L] = await Promise.all([meta(), D.prepare(duet ? 'SELECT id, judul, state, aktif, kanal AS peran, langkah FROM duet_thread ORDER BY aktif DESC LIMIT 60' : 'SELECT id, judul, state, aktif, peran, langkah FROM thread ORDER BY aktif DESC LIMIT 60').all(), duet ? kanal() : null]);
           return out({ proyek: M.proyek || '', mode: M.mode || 'mulai', ...(duet ? { kanal: L, utama: M.utama || '' } : { catatan: M.catatan || 'nyala' }), threads: T.results, diperbarui: T.results.length ? T.results[0].aktif : '' });
         } catch (x) { if (duet && /no such table/i.test(x.message)) return out({ error: 'tabel Duet belum dibuat' }, 503); throw x; }
+      }
+      if (path === '/obrolan') {   // riwayat chat bersama admin + HP kantor, lihat obrolan.js
+        const D = e.CLAUDE_DB, q = new URL(req.url).searchParams; if (!D) return out({ error: 'Database belum dipasang' }, 503);
+        if (req.method === 'GET') { if (!q.has('id')) return out(await OB.daftar(D, q.has('baru'))); const c = await OB.satu(D, q.get('id')); return c ? out(c) : out({ error: 'Percakapan tidak ditemukan' }, 404); }
+        const b = await req.json().catch(() => ({})); if (b.hapus) await OB.hapus(D, String(b.hapus)); if (b.impor) await OB.impor(D, b.impor);
+        return out({ ok: true });
       }
       // ---- v3: aplikasi HP admin. Semua lewat Worker + service account, jadi tidak bergantung pada rules Firestore. ----
       if (['/ringkasan', '/agen', '/agen/jalankan', '/persetujuan', '/persetujuan/putuskan', '/draf', '/draf/status', '/laporan', '/laporan/buat', '/rutin', '/memori'].includes(path)) {
@@ -781,10 +788,16 @@ export default {
         catch (x) { return out({ error: 'Gagal membuat konten: ' + x.message, log }, 502); }
       }
       if (path !== '/chat' || req.method !== 'POST') return out({ error: 'not found' }, 404);
-      const { messages = [], readonly = false, check = true } = await req.json();
+      const { messages = [], readonly = false, check = true, obrolan } = await req.json();
       const decl = readonly ? DECL.filter(d => READ.includes(d.name)) : DECL;
       const tk = e.FIREBASE_SA ? await saToken(e).catch(() => tok) : tok;   // admin sudah diverifikasi; service account dipakai agar koleksi aiAgents/aiTasks selalu terbaca
-      const u0 = USED, r = await chatAsk(Object.assign(Object.create(e), { BATAS_MS: BATAS_CHAT }), tk, messages, decl, check);   // model yang diam dilewati, lanjut ke model berikutnya
+      const ob = e.CLAUDE_DB && obrolan && OB.idSah(obrolan.id) ? obrolan : null, gagalCatat = x => console.error('catat obrolan', String(x && x.message).slice(0, 120));   // gagal mencatat tidak boleh menggagalkan jawaban
+      const u0 = USED, kerja = (async () => {
+        if (ob) await OB.mulai(e.CLAUDE_DB, ob, [...messages].reverse().find(m => m.role === 'user')?.text || '').catch(gagalCatat);
+        const r = await chatAsk(Object.assign(Object.create(e), { BATAS_MS: BATAS_CHAT }), tk, messages, decl, check).catch(x => ({ error: String(x && x.message || x) }));   // model yang diam dilewati, lanjut ke model berikutnya
+        return ob ? { ...r, pesan: await OB.selesai(e.CLAUDE_DB, ob, r).catch(gagalCatat) } : r;
+      })();
+      ctx.waitUntil(kerja); const r = await kerja;   // waitUntil: sambungan HP putus di tengah jalan, jawabannya tetap tercatat
       if (USED > u0 && e.FIREBASE_SA) ctx.waitUntil(bump(e, USED - u0, wibNow().toISOString().slice(0, 10)));
       if (e.FIREBASE_SA && !readonly && !r.cached) ctx.waitUntil(add(e, tk, 'aiTasks', { agent: 'CHAT', label: String([...messages].reverse().find(m => m.role === 'user')?.text || '').slice(0, 80), hasil: String(r.reply || r.error || '').slice(0, 1500), flag: !!r.error, langkah: (r.log || []).filter(x => /^\w+:\w+$/.test(x)).join(', '), cek: JSON.stringify(r.cek || '') }).catch(() => { }));   // jejak tugas dari chat
       return r.error ? out(r, 502) : out(r);
