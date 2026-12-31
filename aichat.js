@@ -20,7 +20,7 @@ export function mountGate(onOpen) {
   const g = document.createElement('div'); g.id = 'gate';
   g.style.cssText = 'position:fixed;inset:0;z-index:99999;background:#0a0a0a;color:#f2f2f2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;font-family:Inter,system-ui,sans-serif';
   const inp = 'width:100%;box-sizing:border-box;background:#161616;color:#f2f2f2;font:15px Inter,sans-serif;padding:13px 14px;border:1px solid #333;border-radius:10px';
-  g.innerHTML = `<img src="logo.png" alt="" width="84" style="opacity:.95"><div style="font:900 30px Impact,sans-serif;letter-spacing:.06em;color:#e8ff3a">AI OFFICE</div><div style="color:#aaa;font-size:14px;max-width:300px">Khusus admin FVCKTHERULES. Masuk dengan email dan password admin, atau dengan Google.</div>
+  g.innerHTML = `<img src="logo.png" alt="" width="84" style="opacity:.95"><div style="font:900 30px Impact,sans-serif;letter-spacing:.06em;color:#e8ff3a">AI OFFICE</div><div style="color:#aaa;font-size:14px;max-width:300px">Khusus admin GLORIAM. Masuk dengan email dan password admin, atau dengan Google.</div>
   <form id="gForm" style="display:flex;flex-direction:column;gap:10px;width:100%;max-width:300px">
     <input id="gEmail" type="email" placeholder="Email admin" autocomplete="username" required style="${inp}">
     <input id="gPass" type="password" placeholder="Password" autocomplete="current-password" required style="${inp}">

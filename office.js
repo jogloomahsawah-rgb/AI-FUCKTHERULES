@@ -22,7 +22,7 @@ export function buildOffice(X) {
   { const sea = new THREE.Mesh(new THREE.PlaneGeometry(260, 220), new THREE.MeshBasicMaterial({ color: 0x3bb5e8 })); sea.rotation.x = -Math.PI / 2; sea.position.set(X0 + 125, -.46, (OZ1 + OZ2) / 2); scene.add(sea); }
   const MX = VX1 + 40, MW = MX - VX1, MC = (VX1 + MX) / 2;   // dinding mural di utara, sepanjang paviliun
   bx(MW, 3.6, .2, tm(T.wall, MW, 3.6, 2), MC, 1.8, OZ1 - .1);
-  { const im = new Image(); im.onload = () => {            // mural graffiti FVCK THE RULES (sama dengan toko)
+  { const im = new Image(); im.onload = () => {            // mural graffiti GLORIAM (sama dengan toko)
       const t = new THREE.Texture(im); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true;
       const mw = 8, mh = mw * im.height / im.width, m = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), M({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
       m.position.set(MC + 1.5, 2.15, OZ1 + .01); scene.add(m); }; im.src = 'mural.png'; }

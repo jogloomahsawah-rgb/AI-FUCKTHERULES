@@ -1,6 +1,6 @@
 // shop.js — katalog, tas, checkout, kasir. Memakai firebase.js milik website utama (saveOrder, listenProduk, voucher, auth).
 // TIDAK ada katalog/harga/ID order buatan sendiri: semua dari Firestore project fvcktherules-store.
-export const MAIN_ORIGIN = 'https://fucktherules.my.id';
+export const MAIN_ORIGIN = 'https://gloriam.id';
 const FB_URL = MAIN_ORIGIN + '/firebase.js?v=20261030';          // modul yang sama dengan website utama (satu sumber kebenaran)
 const GAS_ORDER_BACKUP = 'https://script.google.com/macros/s/AKfycbypW_Y9MnUwXrC0kePXDn-IkSmYW23a5--sMcjzLBahNcXsq9XXsmP3MSPYYnKBd3x56g/exec';
 const GAS_BITESHIP = 'https://script.google.com/macros/s/AKfycbyDTEPvP5yndja35U02nkC4lsYRy3vQqVe2s4NTx-MxBE8MCSB9co2ztG5ZDMtJzuAO/exec';
@@ -297,9 +297,9 @@ function validate() {
 let payTab = 'qris';
 function openPay() {
   const c = calc();
-  const qr = `<div class="qr"><img id="qrImg" src="${MAIN_ORIGIN}/qris.jpg" alt="QRIS FVCKTHERULES" onerror="this.onerror=null;this.src='qris.jpg'"></div>
+  const qr = `<div class="qr"><img id="qrImg" src="${MAIN_ORIGIN}/qris.jpg" alt="QRIS GLORIAM" onerror="this.onerror=null;this.src='qris.jpg'"></div>
     <div class="note">Scan QRIS ini dengan aplikasi bank / e-wallet. Bermain di HP yang sama? Tekan tombol di bawah untuk menyimpan gambar, lalu pilih dari galeri di aplikasi pembayaran.</div>
-    <a class="btn" style="width:100%" href="${MAIN_ORIGIN}/qris.jpg" download="QRIS-FVCKTHERULES.jpg" target="_blank" rel="noopener">SIMPAN / BUKA GAMBAR QR</a>`;
+    <a class="btn" style="width:100%" href="${MAIN_ORIGIN}/qris.jpg" download="QRIS-GLORIAM.jpg" target="_blank" rel="noopener">SIMPAN / BUKA GAMBAR QR</a>`;
   const tf = `<div class="acc"><div class="lbl" style="margin-top:0">${PAY.bank}</div><b>${PAY.rek}</b><br><button data-act="copy" data-v="${PAY.rek}" style="margin-top:8px">SALIN NO. REKENING</button></div>
     <div class="acc"><div class="lbl" style="margin-top:0">GOPAY</div><b>${PAY.gopay}</b><br><button data-act="copy" data-v="${PAY.gopay}" style="margin-top:8px">SALIN NOMOR</button></div><div class="row"><span>Atas nama</span><b>${esc(PAY.an)}</b></div>`;
   show('KASIR — BAYAR', `<div class="row tot" style="border:0;margin:0"><span>TRANSFER SEBESAR</span><span style="color:var(--ac)">${rp(c.total)}</span></div>
@@ -354,7 +354,7 @@ async function submit() {
 const voucherDesc = () => { const v = co.voucher; return !v ? '' : v.tipe === 'nominal' ? `Diskon Belanja Rp${Number(v.nilai).toLocaleString('id-ID')}` : v.tipe === 'persen' ? `Diskon Belanja ${v.nilai}%` : 'Gratis Ongkos Kirim'; };
 export function openReceipt(r = JSON.parse(localStorage.getItem(LAST_KEY) || 'null')) {
   if (!r) { ui.toast('Belum ada struk.'); return; }
-  show('STRUK PESANAN', `<div class="receipt"><h3>FVCKTHERULES</h3><div style="text-align:center;font-size:11px">BORN TO DISOBEY</div><div class="id" id="rid">${esc(r.kode)}</div>
+  show('STRUK PESANAN', `<div class="receipt"><h3>GLORIAM</h3><div style="text-align:center;font-size:11px">MAKE STAND WITH PRIDE</div><div class="id" id="rid">${esc(r.kode)}</div>
     <div style="text-align:center;font-size:11px">ID PESANAN — simpan untuk Pantau Pesanan</div><hr>
     ${r.items.map(i => `<div class="row"><span>${esc(i.nama)}${i.jenis === 'aksesoris' ? '' : ` (${esc(i.warna)}|${esc(i.size)}${i.tambahan ? esc(' + ' + i.tambahan) : ''})`}</span><span>${esc(String(i.harga).startsWith('Rp') ? i.harga : rp(digits(i.harga)))}</span></div>`).join('')}<hr>
     <div class="row"><span>Subtotal</span><span>${rp(r.sub)}</span></div><div class="row"><span>Ongkir</span><span>${rp(r.ongkir)}</span></div>${r.d ? `<div class="row"><span>Voucher</span><span>− ${rp(r.d)}</span></div>` : ''}

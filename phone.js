@@ -47,7 +47,7 @@ export function initPhone({ onOpen, onClose } = {}) {
     app.className = 'ph-app ph-homebg';
     app.innerHTML = `<div class="ph-widget"><div class="ph-bigtime">${tm}</div><div class="ph-date">${esc(dt)}</div></div>
     <div class="ph-grid">${HOME.map(([k, l, st]) => `<button data-open="${k}"><span class="ph-ic" style="${st}">${k === 'chat' ? '<b class="ph-ai">AI</b>' : ICON[k]}${n[k] ? `<i class="ph-badge">${n[k] > 9 ? '9+' : n[k]}</i>` : ''}</span><em>${l}</em></button>`).join('')}</div>
-    <div class="ph-brand"><img src="logo.png" alt="" width="34" height="48"><span>fvcktherules</span></div>`;
+    <div class="ph-brand"><img src="logo.png" alt="" width="34" height="48"><span>gloriam</span></div>`;
     loadBadge();
   }
   function renderApp(name, extra) {
