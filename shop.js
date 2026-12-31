@@ -344,7 +344,8 @@ async function submit() {
     const id = await S.fb.saveOrder(orderData);           // fungsi asli toko utama: ID FVCK-XXXXXX, lacak, indeks
     if (!id) throw new Error('saveOrder null');
     if (co.voucher) { try { await S.fb.updateVoucherKuota(co.voucher.id, co.voucher.kuota - 1); } catch {} }
-    fetch(GAS_ORDER_BACKUP, { method: 'POST', mode: 'no-cors', cache: 'no-cache', headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(orderData) }).catch(() => {});
+    // email pembeli lewat server (Resend); Apps Script mencatat, dan baru mengirim ke pembeli kalau server gagal
+    fetch('https://fvck-pay.gooletok.workers.dev/invoice', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kode: orderData.kodePelunasan }) }).then(r => r.json()).then(r => r.ok).catch(() => false).then(ok => fetch(GAS_ORDER_BACKUP, { method: 'POST', mode: 'no-cors', cache: 'no-cache', keepalive: true, headers: { 'Content-Type': 'text/plain' }, body: JSON.stringify(ok ? { ...orderData, email: '', emailPembeli: orderData.email } : orderData) })).catch(() => {});
     const rec = { kode: orderData.kodePelunasan, total: c.total, sub: c.sub, ongkir: c.ongkir, d: c.d, items: flat, nama: orderData.nama, at: new Date().toISOString() };
     try { localStorage.setItem(LAST_KEY, JSON.stringify(rec)); } catch {}
     S.cart = []; saveCart(); co = { f: {}, ongkir: 0, areaId: '', voucher: null, busy: false, bukti: '', tok: 0 };
