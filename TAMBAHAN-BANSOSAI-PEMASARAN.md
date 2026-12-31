@@ -10,7 +10,7 @@
 
 ## 2. Agen PEMASARAN (branding & pemasaran)
 - Jadwal: Senin 07:00 WIB = rencana pemasaran 7 hari; Kamis 07:00 WIB = evaluasi singkat. Tombol "Jalankan sekarang" selalu membuat rencana. Biaya: 2 panggilan AI/minggu.
-- Isi rencana: fokus terukur, 2 segmen audiens, peran tiap akun IG (corong wrongway -> fucktherules.exe -> breaktherules.forever -> toko/game/jurnal), jadwal 7 hari, satu kampanye/drop, aksi komunitas organik tanpa biaya, bukti kepercayaan, 3 eksperimen + metrik, risiko (logo klub/lagu berlisensi, isu sosial berimbang).
+- Isi rencana: fokus terukur, 2 segmen audiens, peran tiap akun IG (corong wrongway -> gloriam.exe -> breaktherules.forever -> toko/game/jurnal), jadwal 7 hari, satu kampanye/drop, aksi komunitas organik tanpa biaya, bukti kepercayaan, 3 eksperimen + metrik, risiko (logo klub/lagu berlisensi, isu sosial berimbang).
 - AI tidak punya akses Instagram. Isi sendiri di Setelan: "Metrik Instagram minggu ini" dan "Sasaran bulan ini" supaya evaluasi berdasar angka nyata. Kosong = ditulis [perlu diisi admin].
 - Hasil muncul di Setelan > Draf > chip "Strategi". KONTEN IG dan CREATIVE otomatis membaca strategi terbaru saat membuat ide dan caption.
 - Kantor 3D: meja baru di ruang MARKETING (layout.js). Posisi meja BELUM dilihat di layar HP; kalau terlalu rapat, geser `z` pada entri PEMASARAN di `layout.js`.
